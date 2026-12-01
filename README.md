@@ -89,9 +89,10 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `JWT_ISSUER`        | no       | `ecommerce-api`         | `iss` claim of access tokens                     |
 | `ACCESS_TOKEN_TTL_SEC` | no    | `900`                   | Access token lifetime (15 minutes)               |
 | `REFRESH_TOKEN_TTL_SEC` | no   | `604800`                | Refresh token lifetime (7 days); must be longer than the access token's |
-| `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated |
+| `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated. Optional: without it, database-backed tests are skipped |
+| `REQUIRE_TEST_DATABASE` | no   |                         | `true` makes a missing `TEST_DATABASE_URL` fail the test run instead of skipping (use in CI) |
 
-`npm run db:migrate` only needs `DATABASE_URL`, so it runs without `JWT_SECRET` (e.g. in a deploy step).
+Migrations only need `DATABASE_URL`, so they run without `JWT_SECRET` (e.g. in a deploy step). `npm run db:migrate` uses `tsx`, a dev dependency, so it is not available after `npm ci --omit=dev`. In a production install, run the compiled CLI instead: `node dist-server/migrate.js` (built by `npm run build:server`). It reads the SQL files from `server/migrations` relative to the working directory, or from a directory passed as the first argument, so ship that folder with the build.
 
 ### Scripts
 
@@ -105,11 +106,13 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `npm run build:server`           | Compiles the API to `dist-server/`                              |
 | `npm run start:server`           | Runs the compiled API from `dist-server/`                       |
 | `npm run db:up`                  | `docker compose up -d`, waits until postgres is healthy         |
-| `npm run db:migrate`             | Applies pending migrations; a no-op when up to date             |
+| `npm run db:migrate`             | Applies pending migrations; a no-op when up to date. Optional argument: the migrations directory |
 | `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); database-backed tests are skipped without `TEST_DATABASE_URL` |
 | `npm run test:server`            | Server tests only; database-backed tests need `TEST_DATABASE_URL` |
 | `npm run test:web`               | Web tests only (jsdom); no database needed                      |
 | `npx vitest run --project scripts` | Tests for `scripts/` (dependency check); no database needed   |
+
+`npm run dev` now starts both the web app and the API; the old `dev:all` script was removed, and plain Vite is `npm run dev:client`. `db:migrate:down` and `db:migrate:create` were removed with node-pg-migrate: there are no down migrations, and you create a migration by adding the next numbered `.sql` file by hand.
 
 ### Migrations
 
@@ -127,7 +130,7 @@ Current schema:
 - `001_auth.sql`: the `citext` extension; `users`: `id` (uuid, generated), `email` (citext, unique, so case-insensitive), `name`, `password_hash`, `created_at`, `updated_at`; `refresh_tokens`: `id` (uuid, the token's `jti`), `user_id` (references `users`, deleted with the user), `family_id`, `token_hash` (SHA-256, 32 bytes, unique), `expires_at`, `revoked_at`, `replaced_by` (references `refresh_tokens`), `created_at`, indexed on `user_id` and `family_id`.
 - `002_sessions.sql`: `sessions` for the cookie-based auth: `id_hash` (bytea primary key, a hash of the session token), `user_id` (references `users`, deleted with the user), `expires_at`, `created_at`; indexed on `user_id` and `expires_at`.
 
-**Upgrading a database migrated with node-pg-migrate** (before `schema_migrations` existed): just run `npm run db:migrate`. Both files only create what is missing, and `001_auth.sql` converts `users.email` from text to citext and drops the old lower-case check, keeping all data. The old `pgmigrations` table is no longer used; drop it once every environment is migrated.
+**Upgrading a database migrated with node-pg-migrate** (before `schema_migrations` existed): just run `npm run db:migrate`. Both files only create what is missing, and `001_auth.sql` converts `users.email` from text to citext and drops the old lower-case check, keeping all data. That conversion rewrites `users` and rebuilds its email index under an exclusive lock, so logins and signups wait until it finishes: on a large table, run it during low traffic. The old `pgmigrations` table is no longer used; drop it once every environment is migrated.
 
 ### API endpoints
 
