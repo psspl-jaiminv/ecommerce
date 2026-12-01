@@ -106,8 +106,8 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `npm run start:server`           | Runs the compiled API from `dist-server/`                       |
 | `npm run db:up`                  | `docker compose up -d`, waits until postgres is healthy         |
 | `npm run db:migrate`             | Applies pending migrations; a no-op when up to date             |
-| `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); needs `TEST_DATABASE_URL` |
-| `npm run test:server`            | Server tests only; needs `TEST_DATABASE_URL` and the database   |
+| `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); database-backed tests are skipped without `TEST_DATABASE_URL` |
+| `npm run test:server`            | Server tests only; database-backed tests need `TEST_DATABASE_URL` |
 | `npm run test:web`               | Web tests only (jsdom); no database needed                      |
 | `npx vitest run --project scripts` | Tests for `scripts/` (dependency check); no database needed   |
 
@@ -168,7 +168,7 @@ Cookie-based sessions, implemented in `server/src/auth/`.
 
 ### Tests
 
-For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup, using the same runner) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test. Build a config with `testConfig({ AUTH_RATE_LIMIT_MAX: '0' })` from `server/test/config.ts` (it fills in `DATABASE_URL`, `NODE_ENV=test` and a test-only `JWT_SECRET`) to switch the rate limiter off, and pass a fake `passwordHasher` to `createApp` when a test does not need real argon2 hashing.
+For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup, using the same runner) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test, and wrap suites that query it in `describeWithDb(...)`. When `TEST_DATABASE_URL` is unset, those suites are skipped with a warning and the rest (config, health route, migration file loading, startup errors) still run; set `REQUIRE_TEST_DATABASE=true` (e.g. in CI) to fail instead of skipping. Build a config with `testConfig({ AUTH_RATE_LIMIT_MAX: '0' })` from `server/test/config.ts` (it fills in `DATABASE_URL`, `NODE_ENV=test` and a test-only `JWT_SECRET`) to switch the rate limiter off, and pass a fake `passwordHasher` to `createApp` when a test does not need real argon2 hashing.
 
 ### Error responses
 

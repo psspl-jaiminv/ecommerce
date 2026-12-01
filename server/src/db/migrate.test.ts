@@ -3,9 +3,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { getTestDatabaseUrl } from '../../test/env.js'
+import { createTestPool, describeWithDb } from '../../test/db.js'
 import { MigrationError, loadMigrations, migrate, type Migration } from './migrate.js'
-import { createDb, createPool } from './pool.js'
+import { createDb } from './pool.js'
 
 const silent = { info: () => {} }
 
@@ -54,8 +54,8 @@ describe('loadMigrations', () => {
   })
 })
 
-describe('migrate', () => {
-  const pool = createPool({ databaseUrl: getTestDatabaseUrl() })
+describeWithDb('migrate', () => {
+  const pool = createTestPool()
   const db = createDb(pool)
   let schema: string
 

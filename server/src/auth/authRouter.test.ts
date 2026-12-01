@@ -1,8 +1,8 @@
 import type { Express } from 'express'
 import request from 'supertest'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, expect, it, vi } from 'vitest'
 import { TEST_JWT_SECRET } from '../../test/config.js'
-import { createTestDb, truncateAll } from '../../test/db.js'
+import { createTestDb, describeWithDb, truncateAll } from '../../test/db.js'
 import { createApp } from '../app.js'
 import { loadConfig } from '../config.js'
 import type { Logger } from '../logger.js'
@@ -57,7 +57,7 @@ afterAll(async () => {
   await pool.end()
 })
 
-describe('POST /api/auth/signup', () => {
+describeWithDb('POST /api/auth/signup', () => {
   it('creates the user, returns 201 { user } and sets an httpOnly SameSite=Lax sid cookie', async () => {
     const res = await signup({ ...ada, email: '  Ada@Example.COM ', name: '  Ada Lovelace  ' })
 
@@ -150,7 +150,7 @@ describe('POST /api/auth/signup', () => {
   })
 })
 
-describe('POST /api/auth/login', () => {
+describeWithDb('POST /api/auth/login', () => {
   beforeEach(async () => {
     await signup()
   })
@@ -202,7 +202,7 @@ describe('POST /api/auth/login', () => {
   })
 })
 
-describe('GET /api/auth/me', () => {
+describeWithDb('GET /api/auth/me', () => {
   it('returns 200 { user } for a valid session cookie', async () => {
     const created = await signup()
 
@@ -249,7 +249,7 @@ describe('GET /api/auth/me', () => {
   })
 })
 
-describe('POST /api/auth/logout', () => {
+describeWithDb('POST /api/auth/logout', () => {
   const logout = (sid?: string) => {
     const req = request(app).post('/api/auth/logout').set('Content-Type', 'application/json')
     return sid === undefined ? req : req.set('Cookie', `sid=${sid}`)
@@ -288,7 +288,7 @@ describe('POST /api/auth/logout', () => {
   })
 })
 
-describe('CSRF guard', () => {
+describeWithDb('CSRF guard', () => {
   it('rejects a cross-origin POST with 403 before touching the database', async () => {
     const res = await signup().set('Origin', 'https://evil.example.com')
 
@@ -341,7 +341,7 @@ describe('CSRF guard', () => {
   })
 })
 
-describe('rate limiting', () => {
+describeWithDb('rate limiting', () => {
   it('returns 429 RATE_LIMITED once the per-IP limit is exceeded', async () => {
     const limited = buildApp({ AUTH_RATE_LIMIT_MAX: '2' })
     const attempt = () =>
@@ -378,7 +378,7 @@ describe('rate limiting', () => {
   })
 })
 
-describe('production cookies', () => {
+describeWithDb('production cookies', () => {
   it('marks the sid cookie Secure when NODE_ENV=production', async () => {
     const prod = buildApp({ NODE_ENV: 'production' })
 
@@ -388,7 +388,7 @@ describe('production cookies', () => {
   })
 })
 
-describe('logging', () => {
+describeWithDb('logging', () => {
   it('never logs passwords or session tokens, even when a request fails', async () => {
     const logger: Logger = { info: vi.fn(), error: vi.fn() }
     const failing = createApp({

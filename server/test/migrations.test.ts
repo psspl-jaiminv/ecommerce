@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { loadMigrations, migrate, type Migration } from '../src/db/migrate.js'
-import { createDb, createPool, type Db } from '../src/db/pool.js'
-import { MIGRATIONS_DIR } from './db.js'
-import { getTestDatabaseUrl } from './env.js'
+import { createDb, type Db } from '../src/db/pool.js'
+import { MIGRATIONS_DIR, createTestPool, describeWithDb } from './db.js'
 
 /**
  * Runs the real migrations inside throwaway schemas, so the shared `public`
@@ -11,9 +10,7 @@ import { getTestDatabaseUrl } from './env.js'
  */
 const newSchemaName = () => `migration_test_${randomUUID().replaceAll('-', '')}`
 const SCHEMA = newSchemaName()
-const databaseUrl = getTestDatabaseUrl()
-
-const pool = createPool({ databaseUrl })
+const pool = createTestPool()
 const db: Db = createDb(pool)
 let migrations: Migration[]
 
@@ -97,7 +94,7 @@ afterAll(async () => {
   await pool.end()
 })
 
-describe('migrations', () => {
+describeWithDb('migrations', () => {
   it('creates users, refresh_tokens, sessions and schema_migrations', async () => {
     expect(await tablesInSchema()).toEqual([
       'refresh_tokens',
@@ -245,7 +242,7 @@ describe('migrations', () => {
   })
 })
 
-describe('migrations on a database created by the former node-pg-migrate setup', () => {
+describeWithDb('migrations on a database created by the former node-pg-migrate setup', () => {
   const legacy = newSchemaName()
 
   afterAll(async () => {

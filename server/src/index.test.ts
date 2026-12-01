@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { TEST_JWT_SECRET } from '../test/config.js'
-import { getTestDatabaseUrl } from '../test/env.js'
+import { TEST_DATABASE_URL } from '../test/db.js'
 
 /**
  * Starts the real entry point (`index.ts`) in a child process, the way
@@ -109,7 +109,11 @@ describe('server entry point', () => {
   ])(
     'exits non-zero with a clear config error when JWT_SECRET is %s',
     async (_, secret, message) => {
-      const env: NodeJS.ProcessEnv = { ...baseEnv(), DATABASE_URL: getTestDatabaseUrl() }
+      // Config is rejected before any connection is made, so the URL is never dialled.
+      const env: NodeJS.ProcessEnv = {
+        ...baseEnv(),
+        DATABASE_URL: 'postgres://unused@127.0.0.1:1/unused',
+      }
       if (secret !== undefined) env.JWT_SECRET = secret
       const server = startServer(env)
 
@@ -123,13 +127,13 @@ describe('server entry point', () => {
     START_TIMEOUT_MS,
   )
 
-  it(
+  it.skipIf(TEST_DATABASE_URL === undefined)(
     'serves GET /api/health and shuts down cleanly on SIGTERM',
     async () => {
       const port = await freePort()
       const server = startServer({
         ...baseEnv(),
-        DATABASE_URL: getTestDatabaseUrl(),
+        DATABASE_URL: TEST_DATABASE_URL,
         JWT_SECRET: TEST_JWT_SECRET,
         PORT: String(port),
         NODE_ENV: 'test',
