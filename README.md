@@ -93,6 +93,8 @@ Styling is plain CSS (`src/index.css`, `src/App.css`).
 
 `npm run dev`, `npm run dev:client`, `npm run dev:server` and `npm run build` first run `scripts/check-deps.mjs`, which stops with "Dependencies are not installed … Run `npm install`" if any package from `package.json` is missing from `node_modules`. Without that check, a `vite` from somewhere else on your `PATH` would start and fail with `Cannot find package 'vite' imported from …/vite.config.ts`. Run `npm install` (or `npm ci`) and try again. You also need to do this after pulling changes that add a dependency.
 
+If every `/api` call fails and the terminal shows `[vite] http proxy error … ECONNREFUSED 127.0.0.1:3001`, the API is not running. Look further up in the `api` output: if it says `Invalid server configuration:` followed by a list such as `DATABASE_URL: is required` or `JWT_SECRET: is required`, the API exited at start-up because its configuration is missing or invalid (usually there is no `.env` yet). The API prints a short setup hint below the list. Follow the [Preview locally](#preview-locally) steps: copy `.env.example` to `.env`, set `JWT_SECRET` to the output of `openssl rand -base64 48`, start Postgres with `npm run db:up` and run `npm run db:migrate`. `npm run dev:server` watches the server files, so it may not pick up an edited `.env`; stop `npm run dev` and start it again. The error output lists variable names only, never their values.
+
 If you run `npm install` or `npm ci` while the dev server is running, pages may briefly fail with `[vite] Internal server error: Failed to resolve import "react-router" from "src/main.tsx"` (or another package name), because `npm ci` deletes `node_modules` before reinstalling it. Vite caches that failure and would keep reporting it after the install. To prevent this, `config/restartOnInstall.ts` restarts the dev server when npm rewrites `node_modules/.package-lock.json`, which npm does as the last step of every install. The terminal shows "Dependencies changed (npm install finished); restarting the dev server." Then reload the page. If the error persists, the package is not in `package.json`: add it with `npm install <package>`.
 
 Notes on this automatic restart:
@@ -136,7 +138,7 @@ To stop the database and delete its data, run `docker compose down -v`. The next
 
 ### Configuration
 
-The server validates its environment at start-up (`server/src/config.ts`) and exits with a readable error if anything is invalid.
+The server validates its environment at start-up (`server/src/config.ts`) and exits with code 1 if anything is missing or invalid. It prints `Invalid server configuration:` with one line per problem (variable names only, never values), followed by a short setup hint from `server/src/configHelp.ts` (copy `.env.example`, generate `JWT_SECRET`, start and migrate Postgres). See [Troubleshooting](#troubleshooting) if Vite reports `ECONNREFUSED 127.0.0.1:3001`.
 
 | Variable            | Required | Default                 | Notes                                            |
 | ------------------- | -------- | ----------------------- | ------------------------------------------------ |

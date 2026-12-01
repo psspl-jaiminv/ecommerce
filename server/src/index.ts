@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { config as loadDotenv } from 'dotenv'
 import { createApp } from './app.js'
 import { ConfigError, loadConfig } from './config.js'
+import { configHelpHint } from './configHelp.js'
 import { createDb, createPool } from './db/pool.js'
 
 const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -56,6 +57,7 @@ try {
 } catch (err) {
   if (err instanceof ConfigError) {
     console.error(err.message)
+    console.error(configHelpHint())
   } else {
     console.error('Failed to start server', err)
   }
