@@ -2,19 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { validateLogin, validateSignup } from './validation.ts'
 
 describe('validateSignup', () => {
-  const valid = { name: 'Ada', email: 'ada@example.com', password: 'password1' }
+  const valid = { email: 'ada@example.com', password: 'password1' }
 
   it('normalises valid input like the server does', () => {
-    expect(validateSignup({ name: '  Ada ', email: ' ADA@Example.COM ', password: ' pass word ' })).toEqual({
+    expect(validateSignup({ email: ' ADA@Example.COM ', password: ' pass word ' })).toEqual({
       ok: true,
-      value: { name: 'Ada', email: 'ada@example.com', password: ' pass word ' },
+      value: { email: 'ada@example.com', password: ' pass word ' },
     })
   })
 
   it.each([
-    [{ name: ' ' }, { name: 'Name is required' }],
-    [{ name: 'x'.repeat(101) }, { name: 'Name must be at most 100 characters' }],
-    [{ name: 'x'.repeat(100) }, undefined],
     [{ email: '' }, { email: 'Email is required' }],
     [{ email: 'ada@example' }, { email: 'Enter a valid email address' }],
     [{ email: 'ada..x@example.com' }, { email: 'Enter a valid email address' }],

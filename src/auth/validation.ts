@@ -7,7 +7,6 @@ import type { LoginInput, SignupInput } from '../api/auth.ts'
 import { collect } from '../forms/validation.ts'
 import type { Validation } from '../forms/validation.ts'
 
-export const NAME_MAX_LENGTH = 100
 export const EMAIL_MAX_LENGTH = 254
 export const PASSWORD_MIN_LENGTH = 8
 export const PASSWORD_MAX_LENGTH = 128
@@ -17,7 +16,7 @@ const EMAIL_PATTERN =
   /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/
 
 export type LoginField = 'email' | 'password'
-export type SignupField = 'name' | 'email' | 'password'
+export type SignupField = 'email' | 'password'
 
 export type LoginValues = Record<LoginField, string>
 export type SignupValues = Record<SignupField, string>
@@ -29,13 +28,6 @@ function emailError(raw: string): string | undefined {
   if (email === '') return 'Email is required'
   if (email.length > EMAIL_MAX_LENGTH) return `Email must be at most ${EMAIL_MAX_LENGTH} characters`
   if (!EMAIL_PATTERN.test(email)) return 'Enter a valid email address'
-  return undefined
-}
-
-function nameError(raw: string): string | undefined {
-  const name = raw.trim()
-  if (name === '') return 'Name is required'
-  if (name.length > NAME_MAX_LENGTH) return `Name must be at most ${NAME_MAX_LENGTH} characters`
   return undefined
 }
 
@@ -65,15 +57,7 @@ export function validateLogin(values: LoginValues): Validation<LoginInput, Login
 
 export function validateSignup(values: SignupValues): Validation<SignupInput, SignupField> {
   return collect(
-    {
-      name: nameError(values.name),
-      email: emailError(values.email),
-      password: newPasswordError(values.password),
-    },
-    () => ({
-      name: values.name.trim(),
-      email: normalizeEmail(values.email),
-      password: values.password,
-    }),
+    { email: emailError(values.email), password: newPasswordError(values.password) },
+    () => ({ email: normalizeEmail(values.email), password: values.password }),
   )
 }

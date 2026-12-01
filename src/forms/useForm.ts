@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ApiError, ApiErrorCode, Result } from '../api/client.ts'
+import type { ErrorMessages } from './errorMessages.ts'
 import type { FieldErrors, Validation } from './validation.ts'
 
 export interface UseFormOptions<F extends string, I, R> {
@@ -8,9 +9,12 @@ export interface UseFormOptions<F extends string, I, R> {
   readonly initialValues: Readonly<Record<F, string>>
   readonly validate: (values: Readonly<Record<F, string>>) => Validation<I, F>
   readonly submit: (input: I) => Promise<Result<R>>
-  readonly onSuccess: (data: R) => void
+  /** Optional: auth pages leave navigation to `GuestRoute`, which reacts to the new session. */
+  readonly onSuccess?: (data: R) => void
   /** Server error codes that concern a single field, e.g. `EMAIL_TAKEN` → `email`. */
   readonly fieldForErrorCode?: Readonly<Partial<Record<ApiErrorCode, NoInfer<F>>>>
+  /** User-facing copy that replaces the server's message for these codes. */
+  readonly messageForErrorCode?: ErrorMessages
 }
 
 export interface FormController<F extends string> {
@@ -39,6 +43,7 @@ export function useForm<F extends string, I, R>({
   submit,
   onSuccess,
   fieldForErrorCode = {},
+  messageForErrorCode = {},
 }: UseFormOptions<F, I, R>): FormController<F> {
   const fields = Object.keys(initialValues) as F[]
   const [values, setValues] = useState(initialValues)
@@ -81,11 +86,11 @@ export function useForm<F extends string, I, R>({
     void submit(validation.value).then((result) => {
       if (result.ok) {
         // The page usually navigates away here, so leave the form as it is.
-        onSuccess(result.data)
+        onSuccess?.(result.data)
         return
       }
       setSubmitting(false)
-      showErrors(form, placeApiError(result.error, fields, fieldForErrorCode))
+      showErrors(form, placeApiError(result.error, fields, fieldForErrorCode, messageForErrorCode))
     })
   }
 
@@ -96,17 +101,19 @@ function placeApiError<F extends string>(
   error: ApiError,
   fields: readonly F[],
   fieldForErrorCode: Readonly<Partial<Record<ApiErrorCode, F>>>,
+  messageForErrorCode: ErrorMessages,
 ): ErrorPlacement<F> {
+  const message = messageForErrorCode[error.code] ?? error.message
   const codeField = fieldForErrorCode[error.code]
-  if (codeField) return { fieldErrors: { [codeField]: error.message } as FieldErrors<F>, formError: undefined }
+  if (codeField) return { fieldErrors: { [codeField]: message } as FieldErrors<F>, formError: undefined }
 
   const fieldErrors: FieldErrors<F> = {}
   for (const field of fields) {
-    const message = error.fields?.[field]?.[0]
-    if (message !== undefined) fieldErrors[field] = message
+    const fieldMessage = error.fields?.[field]?.[0]
+    if (fieldMessage !== undefined) fieldErrors[field] = fieldMessage
   }
   const placedAny = Object.keys(fieldErrors).length > 0
-  return { fieldErrors, formError: placedAny ? undefined : error.message }
+  return { fieldErrors, formError: placedAny ? undefined : message }
 }
 
 function focusField(form: HTMLFormElement, field: string) {
