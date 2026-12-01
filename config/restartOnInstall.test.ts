@@ -1,6 +1,9 @@
 import { EventEmitter } from 'node:events'
-import type { Stats } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, unwatchFile, watchFile, writeFileSync, type Stats } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ConfigEnv, Plugin, UserConfig, ViteDevServer } from 'vite'
+import viteConfig from '../vite.config'
 import { describe, expect, it, vi } from 'vitest'
 import {
   INSTALL_MARKER,
@@ -108,5 +111,55 @@ describe('watchInstallsAndRestart', () => {
 describe('restartOnInstall', () => {
   it('only applies to the dev server', () => {
     expect(restartOnInstall(createFakeWatcher().watcher).apply).toBe('serve')
+  })
+})
+
+describe('restartOnInstall plugin wiring', () => {
+  it('registers the marker watcher from configureServer', () => {
+    const { watcher, listeners } = createFakeWatcher()
+    const plugin = restartOnInstall(watcher)
+    const { server } = createFakeServer()
+
+    const hook = plugin.configureServer
+    if (typeof hook !== 'function') throw new Error('configureServer must be a function')
+    void hook.call({} as never, server as unknown as ViteDevServer)
+
+    expect([...listeners.keys()]).toEqual([marker])
+  })
+
+  it('is registered in vite.config.ts for the dev server', () => {
+    const env: ConfigEnv = { command: 'serve', mode: 'test', isSsrBuild: false, isPreview: false }
+    const resolved = (typeof viteConfig === 'function' ? viteConfig(env) : viteConfig) as UserConfig
+    const names = (resolved.plugins ?? []).flat().map((p) => (p as Plugin | null)?.name)
+
+    expect(names).toContain('ecommerce:restart-on-install')
+  })
+})
+
+describe('watchInstallsAndRestart with the real fs watcher', () => {
+  it('restarts when npm recreates node_modules/.package-lock.json', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'restart-on-install-'))
+    const realWatcher: FileWatcher = {
+      // Short poll interval so the test stays fast; behaviour is otherwise identical.
+      watchFile: (path, _options, listener) => watchFile(path, { interval: 20 }, listener),
+      unwatchFile,
+    }
+    const { server, httpServer, restart } = createFakeServer()
+    ;(server.config as { root: string }).root = root
+
+    try {
+      watchInstallsAndRestart(server, realWatcher)
+      // Give the first poll a chance to record "missing" before npm writes the marker.
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(restart).not.toHaveBeenCalled()
+
+      mkdirSync(join(root, 'node_modules'))
+      writeFileSync(join(root, INSTALL_MARKER), '{}')
+
+      await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 20 })
+    } finally {
+      httpServer.emit('close')
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
