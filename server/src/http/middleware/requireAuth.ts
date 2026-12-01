@@ -1,27 +1,37 @@
 import type { Request, RequestHandler } from 'express'
-import type { AuthService } from '../../auth/authService.js'
-import { UnauthenticatedError } from '../../auth/errors.js'
-import type { SessionCookie } from '../../auth/sessionCookie.js'
-import type { PublicUser } from '../../users/user.js'
+import type { AccessTokens } from '../../auth/tokens.js'
+import { HttpError } from '../errors.js'
 
-export interface RequireAuthDeps {
-  readonly auth: Pick<AuthService, 'getUserBySessionToken'>
-  readonly sessionCookie: Pick<SessionCookie, 'read'>
+const BEARER = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/
+
+/** 401 `UNAUTHENTICATED`; the same response for a missing, malformed, expired or tampered token. */
+export const unauthenticated = (): HttpError =>
+  new HttpError(401, 'UNAUTHENTICATED', 'Authentication required')
+
+function bearerToken(req: Request): string | undefined {
+  return BEARER.exec(req.headers.authorization ?? '')?.[1]
 }
 
-/** Resolves the `sid` cookie to `req.user`, or responds 401 `UNAUTHENTICATED`. */
-export function createRequireAuth({ auth, sessionCookie }: RequireAuthDeps): RequestHandler {
-  return async (req, _res, next) => {
-    const token = sessionCookie.read(req)
-    const user = token ? await auth.getUserBySessionToken(token) : null
-    if (!user) throw new UnauthenticatedError()
-    req.user = user
+/** Verifies the `Authorization: Bearer <access token>` header and sets `req.userId`. */
+export function createRequireAuth({
+  accessTokens,
+}: {
+  readonly accessTokens: Pick<AccessTokens, 'verify'>
+}): RequestHandler {
+  return async (req, res, next) => {
+    const token = bearerToken(req)
+    const verified = token === undefined ? undefined : await accessTokens.verify(token)
+    if (!verified?.ok) {
+      res.set('WWW-Authenticate', 'Bearer')
+      throw unauthenticated()
+    }
+    req.userId = verified.userId
     next()
   }
 }
 
-/** The user set by `requireAuth`; throws if the route is not protected by it. */
-export function authenticatedUser(req: Request): PublicUser {
-  if (!req.user) throw new UnauthenticatedError()
-  return req.user
+/** The user id set by `requireAuth`; throws if the route is not protected by it. */
+export function authenticatedUserId(req: Request): string {
+  if (req.userId === undefined) throw unauthenticated()
+  return req.userId
 }

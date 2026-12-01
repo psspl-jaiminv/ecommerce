@@ -1,10 +1,16 @@
 import cookieParser from 'cookie-parser'
 import express, { type Express } from 'express'
-import { createAuthRouter } from './auth/authRouter.js'
-import { createAuthService } from './auth/authService.js'
-import { createArgon2PasswordHasher, type PasswordHasher } from './auth/passwordHasher.js'
-import { createSessionCookie, sessionTtlMs } from './auth/sessionCookie.js'
-import { createSessionRepository } from './auth/sessionRepository.js'
+import {
+  createArgon2PasswordHasher,
+  createPasswordVerifier,
+  type PasswordHasher,
+} from './auth/passwords.js'
+import { createRefreshCookie } from './auth/refreshCookie.js'
+import { createAuthRepository, type AuthRepository } from './auth/repository.js'
+import { createAuthRouter } from './auth/routes.js'
+import { createAuthService } from './auth/service.js'
+import { createAccessTokens } from './auth/tokens.js'
+import { systemClock, type Clock } from './clock.js'
 import type { Config } from './config.js'
 import type { Db } from './db/pool.js'
 import { createErrorHandler, notFoundHandler } from './http/errors.js'
@@ -13,34 +19,40 @@ import { createRateLimiter } from './http/middleware/rateLimit.js'
 import { createRequireAuth } from './http/middleware/requireAuth.js'
 import type { Logger } from './logger.js'
 import { createHealthRouter } from './routes/health.js'
-import { createUserRepository } from './users/userRepository.js'
 
 export interface AppDeps {
   readonly db: Db
   readonly config: Config
   /** Defaults to `console`. */
   readonly logger?: Logger
+  /** Defaults to the system clock. */
+  readonly clock?: Clock
   /** Defaults to argon2id. */
   readonly passwordHasher?: PasswordHasher
+  /** Defaults to the Postgres repository on `db`; inject a fake to test without a database. */
+  readonly authRepository?: AuthRepository
 }
 
 export function createApp({
   db,
   config,
   logger = console,
+  clock = systemClock,
   passwordHasher = createArgon2PasswordHasher(),
+  authRepository = createAuthRepository(db),
 }: AppDeps): Express {
   const app = express()
 
-  const sessionCookie = createSessionCookie(config)
+  const accessTokens = createAccessTokens({ jwt: config.jwt, clock })
   const auth = createAuthService({
-    users: createUserRepository(db),
-    sessions: createSessionRepository(db),
+    repository: authRepository,
     passwordHasher,
-    sessionTtlMs: sessionTtlMs(config),
+    passwordVerifier: createPasswordVerifier(passwordHasher),
+    accessTokens,
+    refreshTokenTtlSec: config.jwt.refreshTokenTtlSec,
+    clock,
     logger,
   })
-  const requireAuth = createRequireAuth({ auth, sessionCookie })
 
   app.disable('x-powered-by')
   // Before body parsing, so rejected requests are not parsed at all.
@@ -53,10 +65,11 @@ export function createApp({
     '/api/auth',
     createAuthRouter({
       auth,
-      sessionCookie,
-      requireAuth,
+      refreshCookie: createRefreshCookie(config),
+      requireAuth: createRequireAuth({ accessTokens }),
       signupRateLimiter: createRateLimiter(config.authRateLimit),
       loginRateLimiter: createRateLimiter(config.authRateLimit),
+      refreshRateLimiter: createRateLimiter(config.refreshRateLimit),
     }),
   )
 

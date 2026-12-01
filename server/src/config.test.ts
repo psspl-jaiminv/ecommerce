@@ -23,11 +23,12 @@ describe('loadConfig', () => {
       port: 3001,
       nodeEnv: 'development',
       appOrigin: 'http://localhost:5173',
-      sessionTtlDays: 7,
       authRateLimit: { enabled: true, limit: 10, windowMs: 15 * 60_000 },
+      refreshRateLimit: { enabled: true, limit: 60, windowMs: 15 * 60_000 },
       jwt: {
         secret: JWT_SECRET,
         issuer: 'ecommerce-api',
+        audience: 'ecommerce-web',
         accessTokenTtlSec: 900,
         refreshTokenTtlSec: 604_800,
       },
@@ -40,10 +41,11 @@ describe('loadConfig', () => {
       PORT: '8080',
       NODE_ENV: 'production',
       APP_ORIGIN: 'https://shop.example.com',
-      SESSION_TTL_DAYS: '30',
       AUTH_RATE_LIMIT_MAX: '5',
+      REFRESH_RATE_LIMIT_MAX: '20',
       AUTH_RATE_LIMIT_WINDOW_MINUTES: '1',
       JWT_ISSUER: 'shop.example.com',
+      JWT_AUDIENCE: 'shop-web',
       ACCESS_TOKEN_TTL_SEC: '300',
       REFRESH_TOKEN_TTL_SEC: '86400',
     })
@@ -52,25 +54,32 @@ describe('loadConfig', () => {
       port: 8080,
       nodeEnv: 'production',
       appOrigin: 'https://shop.example.com',
-      sessionTtlDays: 30,
       authRateLimit: { enabled: true, limit: 5, windowMs: 60_000 },
-      jwt: { issuer: 'shop.example.com', accessTokenTtlSec: 300, refreshTokenTtlSec: 86_400 },
+      refreshRateLimit: { enabled: true, limit: 20, windowMs: 60_000 },
+      jwt: {
+        issuer: 'shop.example.com',
+        audience: 'shop-web',
+        accessTokenTtlSec: 300, refreshTokenTtlSec: 86_400,
+      },
     })
   })
 
-  it('disables the auth rate limit when AUTH_RATE_LIMIT_MAX is 0', () => {
-    expect(loadConfig({ ...required, AUTH_RATE_LIMIT_MAX: '0' }).authRateLimit).toEqual({
-      enabled: false,
-    })
+  it('disables a rate limit when its maximum is 0', () => {
+    const config = loadConfig({ ...required, AUTH_RATE_LIMIT_MAX: '0', REFRESH_RATE_LIMIT_MAX: '0' })
+    expect(config.authRateLimit).toEqual({ enabled: false })
+    expect(config.refreshRateLimit).toEqual({ enabled: false })
+  })
+
+  it('ignores the retired SESSION_TTL_DAYS variable', () => {
+    expect(loadConfig({ ...required, SESSION_TTL_DAYS: '7' })).not.toHaveProperty('sessionTtlDays')
   })
 
   it('treats empty strings as unset', () => {
     expect(
-      loadConfig({ ...required, PORT: '', SESSION_TTL_DAYS: '', ACCESS_TOKEN_TTL_SEC: '' }),
+      loadConfig({ ...required, PORT: '', JWT_AUDIENCE: '', ACCESS_TOKEN_TTL_SEC: '' }),
     ).toMatchObject({
       port: 3001,
-      sessionTtlDays: 7,
-      jwt: { accessTokenTtlSec: 900 },
+      jwt: { audience: 'ecommerce-web', accessTokenTtlSec: 900 },
     })
   })
 
@@ -117,13 +126,14 @@ describe('loadConfig', () => {
         DATABASE_URL: 'mysql://localhost/app',
         JWT_SECRET: 'too-short',
         JWT_ISSUER: '  ',
+        JWT_AUDIENCE: '  ',
         ACCESS_TOKEN_TTL_SEC: '0',
         REFRESH_TOKEN_TTL_SEC: 'soon',
         PORT: '70000',
         NODE_ENV: 'staging',
         APP_ORIGIN: 'not a url',
-        SESSION_TTL_DAYS: '0',
         AUTH_RATE_LIMIT_MAX: '-1',
+        REFRESH_RATE_LIMIT_MAX: '1.5',
         AUTH_RATE_LIMIT_WINDOW_MINUTES: '0',
       })
     } catch (err) {
@@ -136,11 +146,12 @@ describe('loadConfig', () => {
       'PORT: must be between 1 and 65535',
       'NODE_ENV: must be one of development, test, production',
       'APP_ORIGIN: must be an http(s) URL',
-      'SESSION_TTL_DAYS: must be a positive number of days',
       'AUTH_RATE_LIMIT_MAX: must be 0 (disabled) or a positive number of requests',
+      'REFRESH_RATE_LIMIT_MAX: must be an integer',
       'AUTH_RATE_LIMIT_WINDOW_MINUTES: must be a positive number of minutes',
       'JWT_SECRET: must be at least 32 characters',
       'JWT_ISSUER: must not be blank',
+      'JWT_AUDIENCE: must not be blank',
       'ACCESS_TOKEN_TTL_SEC: must be a positive number of seconds',
       'REFRESH_TOKEN_TTL_SEC: must be a number',
     ])

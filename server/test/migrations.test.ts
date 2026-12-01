@@ -108,7 +108,11 @@ describeWithDb('migrations', () => {
     const { rows } = await db.query<{ id: string }>(
       `SELECT id FROM "${SCHEMA}".schema_migrations ORDER BY id`,
     )
-    expect(rows.map((row) => row.id)).toEqual(['001_auth.sql', '002_sessions.sql'])
+    expect(rows.map((row) => row.id)).toEqual([
+      '001_auth.sql',
+      '002_sessions.sql',
+      '003_users_name_optional.sql',
+    ])
 
     expect(await migrateSchema(SCHEMA)).toEqual({ applied: [] })
   })
@@ -117,7 +121,7 @@ describeWithDb('migrations', () => {
     expect(await columns('users')).toEqual({
       id: 'uuid not null default gen_random_uuid()',
       email: 'citext not null',
-      name: 'text not null',
+      name: 'text null',
       password_hash: 'text not null',
       created_at: 'timestamp with time zone not null default now()',
       updated_at: 'timestamp with time zone not null default now()',
@@ -173,6 +177,15 @@ describeWithDb('migrations', () => {
         code: '23505',
         constraint: 'users_email_key',
       })
+    })
+  })
+
+  it('accepts users without a name', async () => {
+    await inRolledBackTransaction(async (tx) => {
+      const { rows } = await tx.query<{ name: string | null }>(
+        `INSERT INTO users (email, password_hash) VALUES ('ada@example.com', 'h') RETURNING name`,
+      )
+      expect(rows).toEqual([{ name: null }])
     })
   })
 
@@ -272,7 +285,7 @@ describeWithDb('migrations on a database created by the former node-pg-migrate s
     `)
 
     expect(await migrateSchema(legacy)).toEqual({
-      applied: ['001_auth.sql', '002_sessions.sql'],
+      applied: ['001_auth.sql', '002_sessions.sql', '003_users_name_optional.sql'],
     })
 
     expect(await tablesInSchema(legacy)).toEqual([

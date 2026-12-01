@@ -1,11 +1,6 @@
 import express, { type Express } from 'express'
 import request from 'supertest'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  EmailTakenError,
-  InvalidCredentialsError,
-  UnauthenticatedError,
-} from '../auth/errors.js'
 import type { NodeEnv } from '../config.js'
 import type { Logger } from '../logger.js'
 import { createErrorHandler, HttpError, notFoundHandler, ValidationError } from './errors.js'
@@ -88,12 +83,11 @@ describe('createErrorHandler', () => {
   })
 })
 
-describe('createErrorHandler domain and validation errors', () => {
+describe('createErrorHandler client and validation errors', () => {
   it.each([
-    [new EmailTakenError(), 409, 'EMAIL_TAKEN'],
-    [new InvalidCredentialsError(), 401, 'INVALID_CREDENTIALS'],
-    [new UnauthenticatedError(), 401, 'UNAUTHENTICATED'],
-  ])('maps %s to its status and code without logging', async (error, status, code) => {
+    [new HttpError(409, 'EMAIL_TAKEN', 'An account with this email already exists'), 409, 'EMAIL_TAKEN'],
+    [new HttpError(401, 'UNAUTHENTICATED', 'Authentication required'), 401, 'UNAUTHENTICATED'],
+  ])('sends %s with its status and code without logging', async (error, status, code) => {
     const logger = fakeLogger()
     const app = appThatThrows(error, 'production', logger)
 
