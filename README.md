@@ -4,43 +4,56 @@
 
 The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the `rt` refresh cookie stays same-origin.
 
-> **Known gap:** the web app below still targets the former cookie-session API. Since the API moved to JWT access tokens and refresh cookies, signing in works, but a page reload signs the user out (there is no Bearer token for `/me`), logout returns 403 (no `X-Requested-With` header) and the home page has no `name` to show. The web client is being moved to the new contract next.
-
 ### Pages
 
 | Route     | Who can see it | What it does |
 | --------- | -------------- | ------------ |
-| `/`       | signed-in users | Shows "Signed in as {name} ({email})" and a **Log out** button that ends the session and returns to `/login` |
+| `/`       | signed-in users | Shows "Signed in as {email}" and a **Log out** button that ends the session and returns to `/login` |
 | `/login`  | signed-out users | Email + password form; links to `/signup` |
-| `/signup` | signed-out users | Name + email + password form; links to `/login` |
+| `/signup` | signed-out users | Email + password form; links to `/login` |
 | anything else | everyone | Redirects to `/` |
 
-Signed-out visitors to `/` are sent to `/login`, and signed-in visitors to `/login` or `/signup` are sent to `/`. On load the app calls `GET /api/auth/me` to restore the session, so a refresh keeps you signed in; a "Loading…" status is shown until that answers. If the check fails for any reason the user is treated as signed out. If logout fails, the user stays signed in and sees an error, because the server session still exists.
+### User flow
+
+1. **Sign up** at `/signup` with an email and a password (8–128 characters). The API answers with the user and an access token and sets the `rt` refresh cookie; the app lands on `/` and shows the email.
+2. **Log in** at `/login`. Signed-out visitors to a protected page are sent here, and the page they asked for (path, query and hash) is kept in router state, so after logging in they return to it instead of `/`.
+3. **Reload:** the access token lives only in memory, so a reload loses it. On start the app shows a spinner, calls `POST /api/auth/refresh` (the browser sends the `HttpOnly` cookie), stores the new access token, then calls `GET /api/auth/me` with it. If either fails the user is treated as signed out. No token is ever written to `localStorage`, `sessionStorage` or a readable cookie.
+4. **Expired access token** (15 minutes): any API call that gets a `401` triggers one refresh and is retried once with the new token. Concurrent `401`s share a single refresh, and refreshes are serialised across tabs with the Web Locks API, because the server treats two parallel refreshes as token theft and revokes the session. If the server rejects the refresh, the token is dropped and the app returns to `/login`; a network failure during refresh leaves the session alone.
+5. **Log out** from `/`: `POST /api/auth/logout` revokes the refresh token and clears the cookie, the in-memory token is dropped, and the app goes to `/login`. Visiting `/` afterwards redirects to `/login`. If logout fails (e.g. offline), the user stays signed in and sees an error, because the server session still exists.
+
+Signed-in visitors to `/login` or `/signup` are sent on to `/`.
 
 ### Forms and errors
 
-- Inputs are validated in the browser with the same rules and messages as the server (`src/auth/validation.ts` mirrors `server/src/auth/schemas.ts`; change both together). Invalid input shows an error under the field and focuses it, and nothing is sent.
-- Email is trimmed and lower-cased before it is sent, and name is trimmed. Passwords are sent as typed.
-- Server field errors (`400 VALIDATION_ERROR`) appear under their fields, and `409 EMAIL_TAKEN` appears under Email. Everything else (`401 INVALID_CREDENTIALS`, `429 RATE_LIMITED`, network failures, unexpected responses) is shown in a `role="alert"` region at the top of the form.
-- Accessibility: every input has a `<label>`, `aria-invalid` and `aria-describedby` pointing at its error, and the autocomplete hints `name`, `email`, `current-password` (login) and `new-password` (signup). The submit button is disabled while a request is in flight.
+- Inputs are validated in the browser with the same rules and messages as the server (`src/auth/validation.ts` mirrors `server/src/auth/schemas.ts`; change both together): a valid email of at most 254 characters, and a password of 8–128 characters at signup (1–128 at login, like the server). Invalid input shows an error under the field and focuses it, and nothing is sent.
+- Email is trimmed and lower-cased before it is sent. Passwords are sent as typed.
+- The UI owns the wording of the common auth errors (`src/forms/errorMessages.ts`): `401 INVALID_CREDENTIALS` shows "Invalid email or password", `409 EMAIL_TAKEN` shows "An account with this email already exists" under Email, and `429 RATE_LIMITED` shows "Too many attempts, try again later". Server field errors (`400 VALIDATION_ERROR`) appear under their fields. Everything else (network failures, unexpected responses) is shown in a `role="alert"` region at the top of the form.
+- Accessibility: every input has a `<label>`, `aria-invalid` and `aria-describedby` pointing at its error (and hint), and the autocomplete hints `email`, `current-password` (login) and `new-password` (signup). The submit button is disabled while a request is in flight.
 
 ### Code layout
 
 | Path | Purpose |
 | ---- | ------- |
-| `src/api/client.ts` | `request<T>()`: a `fetch` wrapper that never throws and returns `Result<T>` (`{ ok: true, data }` or `{ ok: false, error: { code, message, fields? } }`). Network failures become `NETWORK_ERROR`, non-JSON or off-contract responses (e.g. a proxy error page) become `UNEXPECTED_RESPONSE`, and `INTERNAL_ERROR` details are replaced by a generic message. Every non-GET request sends `Content-Type: application/json`, which the server's CSRF guard requires. |
-| `src/api/auth.ts` | `signup`, `login`, `logout`, `me` and the `PublicUser`, `SignupInput`, `LoginInput` types, mirroring the server contract. |
-| `src/auth/` | `AuthProvider` (state: `loading`, `authenticated` with `user`, or `anonymous`), the `useAuth()` hook, and the `RequireAuth` / `RedirectIfAuthenticated` layout routes. |
-| `src/forms/useForm.ts` | Shared form state: validate locally, submit, then place server errors under fields or in the alert. Map a single-field error code to its field with `fieldForErrorCode` (e.g. `{ EMAIL_TAKEN: 'email' }`). |
-| `src/components/` | `FormField` (labelled input with error and hint wiring) and `AuthCard` (the centred card layout). |
-| `src/pages/` | `LoginPage`, `SignupPage`, `HomePage`. |
+| `src/api/tokenStore.ts` | The in-memory access-token store. |
+| `src/api/client.ts` | `createApiClient()` and the app-wide `apiClient`: a `fetch` wrapper that never throws and returns `Result<T>` (`{ ok: true, data }` or `{ ok: false, error: { code, message, fields? } }`). It sends `credentials: 'include'`, `X-Requested-With: fetch` and, unless `auth: 'none'`, `Authorization: Bearer`; on a `401` it refreshes once (deduplicated, under a cross-tab lock) and retries. `onSessionExpired()` reports a rejected refresh. Network failures become `NETWORK_ERROR`, off-contract responses `UNEXPECTED_RESPONSE`, and `INTERNAL_ERROR` details are replaced by a generic message. Every non-GET request sends `Content-Type: application/json`, which the server's CSRF guard requires. |
+| `src/api/auth.ts` | `createAuthApi(client)` / `authApi`: `signup`, `login` (store the returned access token), `logout` (drops it), `refresh`, `me`, and the `PublicUser`, `SignupInput`, `LoginInput` types. Login and signup use `auth: 'none'`, so a wrong password never triggers a refresh. |
+| `src/auth/` | `AuthProvider` (state: `loading`, `authenticated` with `user`, or `anonymous`; silent refresh on mount), `useAuth()`, the `ProtectedRoute` and `GuestRoute` layout routes, and `redirect.ts` (the saved `from` location). |
+| `src/forms/` | `useForm` (validate locally, submit, place server errors under fields or in the alert; `fieldForErrorCode` and `messageForErrorCode` options) and the auth error copy. |
+| `src/components/` | `FormField` (labelled input with error and hint wiring), `AuthCard` (the centred card layout) and the loading spinner. |
+| `src/pages/` | `LoginPage`, `SignupPage`, `HomePage`. Login and signup do not navigate themselves: `GuestRoute` moves the user on once the session exists. |
 | `src/main.tsx`, `src/App.tsx` | `main.tsx` mounts `BrowserRouter` and `AuthProvider`; `App.tsx` is only the route table. |
+
+Routing uses `react-router` v7, which now contains everything `react-router-dom` used to (the latter is only a re-export), so no separate `react-router-dom` dependency is installed.
 
 Styling is plain CSS (`src/index.css`, `src/App.css`).
 
 ### Web tests
 
-`npm run test:web` runs `src/**/*.test.{ts,tsx}` in jsdom with Testing Library (setup in `src/test/setup.ts`). No database is needed. Tests do not mock modules: `AuthProvider` accepts an optional `api` prop, and `renderApp(route, api)` from `src/test/renderApp.tsx` renders the whole app in a `MemoryRouter` against `createFakeAuthApi()`, whose calls you can stub per test. Use `deferred()` from the same file to hold a request open and check in-flight states.
+`npm run test:web` runs `src/**/*.test.{ts,tsx}` in jsdom with Testing Library (setup in `src/test/setup.ts`). No database is needed. Tests do not mock modules:
+
+- `createApiClient({ fetch, tokens, lock })` takes a mocked `fetch`, so `src/api/*.test.ts` cover the refresh-and-retry logic, refresh deduplication and token handling directly.
+- `AuthProvider` accepts an optional `api` prop. `renderApp(route, api)` from `src/test/renderApp.tsx` renders the whole app in a `MemoryRouter` against `createFakeAuthApi()` (signed out) or `createSignedInAuthApi()` (valid refresh cookie); stub calls per test, and call `api.expireSession()` to simulate a rejected refresh. Use `deferred()` to hold a request open and check in-flight states.
+- `src/App.test.tsx` also runs the real client against a mocked `fetch` for the reload and logout flows.
 
 ### Troubleshooting
 

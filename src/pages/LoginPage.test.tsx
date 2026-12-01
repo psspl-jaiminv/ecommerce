@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { fail, ok, NETWORK_ERROR_MESSAGE } from '../api/client.ts'
 import type { Result } from '../api/client.ts'
 import type { PublicUser } from '../api/auth.ts'
-import { createFakeAuthApi, deferred, renderApp, testUser } from '../test/renderApp.tsx'
+import { createFakeAuthApi, createSignedInAuthApi, deferred, renderApp, testUser } from '../test/renderApp.tsx'
 
 async function openLogin(api = createFakeAuthApi()) {
   const view = renderApp('/login', api)
@@ -67,9 +67,7 @@ describe('LoginPage', () => {
     await user.type(passwordInput(), ' pass word ')
     await user.click(submitButton())
 
-    expect(await screen.findByText(/Signed in as/)).toHaveTextContent(
-      `Signed in as ${testUser.name} (${testUser.email})`,
-    )
+    expect(await screen.findByText(/Signed in as/)).toHaveTextContent(`Signed in as ${testUser.email}`)
     expect(api.login).toHaveBeenCalledExactlyOnceWith({ email: 'ada@example.com', password: ' pass word ' })
   })
 
@@ -90,7 +88,8 @@ describe('LoginPage', () => {
 
   it('shows "Invalid email or password" on a 401', async () => {
     const api = createFakeAuthApi()
-    api.login.mockResolvedValue(fail({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' }))
+    // The UI owns this copy, whatever the server says.
+    api.login.mockResolvedValue(fail({ code: 'INVALID_CREDENTIALS', message: 'server wording' }))
     const { user } = await openLogin(api)
 
     await user.type(emailInput(), 'ada@example.com')
@@ -102,11 +101,11 @@ describe('LoginPage', () => {
   })
 
   it.each([
-    ['RATE_LIMITED', 'Too many requests, please try again later'],
-    ['NETWORK_ERROR', NETWORK_ERROR_MESSAGE],
-  ])('shows a readable message for %s', async (code, message) => {
+    ['RATE_LIMITED', 'Too many requests, please try again later', 'Too many attempts, try again later'],
+    ['NETWORK_ERROR', NETWORK_ERROR_MESSAGE, NETWORK_ERROR_MESSAGE],
+  ])('shows a readable message for %s', async (code, serverMessage, message) => {
     const api = createFakeAuthApi()
-    api.login.mockResolvedValue(fail({ code, message }))
+    api.login.mockResolvedValue(fail({ code, message: serverMessage }))
     const { user } = await openLogin(api)
 
     await user.type(emailInput(), 'ada@example.com')
@@ -137,9 +136,7 @@ describe('LoginPage', () => {
   })
 
   it('redirects a signed-in user to home', async () => {
-    const api = createFakeAuthApi()
-    api.me.mockResolvedValue(ok(testUser))
-    renderApp('/login', api)
+    renderApp('/login', createSignedInAuthApi())
 
     expect(await screen.findByText(/Signed in as/)).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Log in' })).not.toBeInTheDocument()

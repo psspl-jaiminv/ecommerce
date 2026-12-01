@@ -13,13 +13,11 @@ async function openSignup(api = createFakeAuthApi()) {
   return view
 }
 
-const nameInput = () => screen.getByLabelText('Name')
 const emailInput = () => screen.getByLabelText('Email')
 const passwordInput = () => screen.getByLabelText('Password')
 const submitButton = () => screen.getByRole('button', { name: 'Sign up' })
 
 async function fillValidForm(user: User) {
-  await user.type(nameInput(), 'Ada')
   await user.type(emailInput(), 'ada@example.com')
   await user.type(passwordInput(), 'password1')
 }
@@ -28,17 +26,38 @@ describe('SignupPage', () => {
   it('has labelled inputs with the right autocomplete hints and a link to login', async () => {
     await openSignup()
 
-    expect(nameInput()).toHaveAttribute('autocomplete', 'name')
     expect(emailInput()).toHaveAttribute('autocomplete', 'email')
     expect(passwordInput()).toHaveAttribute('autocomplete', 'new-password')
     expect(passwordInput()).toHaveAccessibleDescription('8–128 characters')
     expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/login')
   })
 
+  it('shows field errors for empty input without calling the API', async () => {
+    const { user, api } = await openSignup()
+
+    await user.click(submitButton())
+
+    expect(emailInput()).toHaveAttribute('aria-invalid', 'true')
+    expect(emailInput()).toHaveAccessibleDescription('Email is required')
+    expect(passwordInput()).toHaveAttribute('aria-invalid', 'true')
+    expect(emailInput()).toHaveFocus()
+    expect(api.signup).not.toHaveBeenCalled()
+  })
+
+  it('rejects an invalid email without calling the API', async () => {
+    const { user, api } = await openSignup()
+
+    await user.type(emailInput(), 'ada@example')
+    await user.type(passwordInput(), 'password1')
+    await user.click(submitButton())
+
+    expect(emailInput()).toHaveAccessibleDescription('Enter a valid email address')
+    expect(api.signup).not.toHaveBeenCalled()
+  })
+
   it('rejects a short password without calling the API', async () => {
     const { user, api } = await openSignup()
 
-    await user.type(nameInput(), 'Ada')
     await user.type(emailInput(), 'ada@example.com')
     await user.type(passwordInput(), 'short')
     await user.click(submitButton())
@@ -51,28 +70,26 @@ describe('SignupPage', () => {
     expect(api.signup).not.toHaveBeenCalled()
   })
 
-  it('rejects a blank name', async () => {
+  it('rejects a password longer than 128 characters without calling the API', async () => {
     const { user, api } = await openSignup()
 
-    await user.type(nameInput(), '   ')
     await user.type(emailInput(), 'ada@example.com')
-    await user.type(passwordInput(), 'password1')
+    await user.click(passwordInput())
+    await user.paste('p'.repeat(129))
     await user.click(submitButton())
 
-    expect(nameInput()).toHaveAccessibleDescription('Name is required')
+    expect(passwordInput()).toHaveAccessibleDescription(
+      'Password must be at most 128 characters 8–128 characters',
+    )
     expect(api.signup).not.toHaveBeenCalled()
   })
 
-  it('shows the email-taken message under the email field on a 409', async () => {
+  it('shows the already-exists message under the email field on a 409', async () => {
     const api = createFakeAuthApi()
-    api.signup.mockResolvedValue(
-      fail({ code: 'EMAIL_TAKEN', message: 'An account with this email already exists' }),
-    )
+    api.signup.mockResolvedValue(fail({ code: 'EMAIL_TAKEN', message: 'server wording' }))
     const { user } = await openSignup(api)
 
-    await user.type(nameInput(), 'Ada')
-    await user.type(emailInput(), 'ada@example.com')
-    await user.type(passwordInput(), 'password1')
+    await fillValidForm(user)
     await user.click(submitButton())
 
     expect(await screen.findByText('An account with this email already exists')).toBeInTheDocument()
@@ -97,11 +114,11 @@ describe('SignupPage', () => {
   })
 
   it.each([
-    ['RATE_LIMITED', 'Too many requests, please try again later'],
-    ['NETWORK_ERROR', NETWORK_ERROR_MESSAGE],
-  ])('shows a readable message in the alert region for %s', async (code, message) => {
+    ['RATE_LIMITED', 'Too many requests, please try again later', 'Too many attempts, try again later'],
+    ['NETWORK_ERROR', NETWORK_ERROR_MESSAGE, NETWORK_ERROR_MESSAGE],
+  ])('shows a readable message in the alert region for %s', async (code, serverMessage, message) => {
     const api = createFakeAuthApi()
-    api.signup.mockResolvedValue(fail({ code, message }))
+    api.signup.mockResolvedValue(fail({ code, message: serverMessage }))
     const { user } = await openSignup(api)
 
     await fillValidForm(user)
@@ -112,47 +129,14 @@ describe('SignupPage', () => {
     expect(submitButton()).toBeEnabled()
   })
 
-  it('rejects a name longer than 100 characters without calling the API', async () => {
+  it('signs up with normalised input, lands on / and shows the email', async () => {
     const { user, api } = await openSignup()
 
-    await user.click(nameInput())
-    await user.paste('x'.repeat(101))
-    await user.type(emailInput(), 'ada@example.com')
+    await user.type(emailInput(), ' ADA@example.com ')
     await user.type(passwordInput(), 'password1')
     await user.click(submitButton())
 
-    expect(nameInput()).toHaveAccessibleDescription('Name must be at most 100 characters')
-    expect(api.signup).not.toHaveBeenCalled()
-  })
-
-  it('rejects a password longer than 128 characters without calling the API', async () => {
-    const { user, api } = await openSignup()
-
-    await user.type(nameInput(), 'Ada')
-    await user.type(emailInput(), 'ada@example.com')
-    await user.click(passwordInput())
-    await user.paste('p'.repeat(129))
-    await user.click(submitButton())
-
-    expect(passwordInput()).toHaveAttribute('aria-invalid', 'true')
-    expect(api.signup).not.toHaveBeenCalled()
-  })
-
-  it('signs up with trimmed input and navigates home', async () => {
-    const { user, api } = await openSignup()
-
-    await user.type(nameInput(), '  Ada Lovelace ')
-    await user.type(emailInput(), 'ADA@example.com')
-    await user.type(passwordInput(), 'password1')
-    await user.click(submitButton())
-
-    expect(await screen.findByText(/Signed in as/)).toHaveTextContent(
-      `Signed in as ${testUser.name} (${testUser.email})`,
-    )
-    expect(api.signup).toHaveBeenCalledExactlyOnceWith({
-      name: 'Ada Lovelace',
-      email: 'ada@example.com',
-      password: 'password1',
-    })
+    expect(await screen.findByText(/Signed in as/)).toHaveTextContent(`Signed in as ${testUser.email}`)
+    expect(api.signup).toHaveBeenCalledExactlyOnceWith({ email: 'ada@example.com', password: 'password1' })
   })
 })
