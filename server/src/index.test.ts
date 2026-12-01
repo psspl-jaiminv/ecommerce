@@ -93,6 +93,10 @@ function expectConfigErrorWithHint(output: string, issue: string): void {
   expect(output).toContain('Invalid server configuration')
   expect(output).toContain(issue)
   expect(output).toContain(configHelpHint())
+  // Literal checks so this test does not depend only on configHelpHint() itself.
+  expect(output).toContain('.env.example')
+  expect(output).toContain('openssl rand -base64 48')
+  expect(output).toContain('npm run db:migrate')
   expect(output.indexOf(issue)).toBeLessThan(output.indexOf(configHelpHint()))
   expect(output).not.toMatch(/\n\s+at /) // no stack trace
 }
