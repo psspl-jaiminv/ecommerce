@@ -138,7 +138,7 @@ To stop the database and delete its data, run `docker compose down -v`. The next
 
 ### Configuration
 
-The server validates its environment at start-up (`server/src/config.ts`) and exits with a readable error if anything is invalid.
+The server validates its environment at start-up (`server/src/config.ts`) and exits with code 1 if anything is missing or invalid. It prints `Invalid server configuration:` with one line per problem (variable names only, never values), followed by a short setup hint from `server/src/configHelp.ts` (copy `.env.example`, generate `JWT_SECRET`, start and migrate Postgres). See [Troubleshooting](#troubleshooting) if Vite reports `ECONNREFUSED 127.0.0.1:3001`.
 
 | Variable            | Required | Default                 | Notes                                            |
 | ------------------- | -------- | ----------------------- | ------------------------------------------------ |
