@@ -1,29 +1,51 @@
 import { describe, expect, it } from 'vitest'
-import { ConfigError, loadConfig } from './config.js'
+import { ConfigError, loadConfig, loadDatabaseConfig } from './config.js'
 
 const DATABASE_URL = 'postgres://app:app@localhost:5432/app'
+const JWT_SECRET = 'a'.repeat(32)
+/** The variables without a default. */
+const required = { DATABASE_URL, JWT_SECRET }
+
+function configErrorFor(env: Record<string, string>): ConfigError {
+  try {
+    loadConfig(env)
+  } catch (err) {
+    if (err instanceof ConfigError) return err
+    throw err
+  }
+  throw new Error('expected loadConfig to throw a ConfigError')
+}
 
 describe('loadConfig', () => {
-  it('applies defaults when only DATABASE_URL is set', () => {
-    expect(loadConfig({ DATABASE_URL })).toEqual({
+  it('applies defaults when only the required variables are set', () => {
+    expect(loadConfig(required)).toEqual({
       databaseUrl: DATABASE_URL,
       port: 3001,
       nodeEnv: 'development',
       appOrigin: 'http://localhost:5173',
       sessionTtlDays: 7,
       authRateLimit: { enabled: true, limit: 10, windowMs: 15 * 60_000 },
+      jwt: {
+        secret: JWT_SECRET,
+        issuer: 'ecommerce-api',
+        accessTokenTtlSec: 900,
+        refreshTokenTtlSec: 604_800,
+      },
     })
   })
 
   it('parses explicit values', () => {
     const config = loadConfig({
-      DATABASE_URL,
+      ...required,
       PORT: '8080',
       NODE_ENV: 'production',
       APP_ORIGIN: 'https://shop.example.com',
       SESSION_TTL_DAYS: '30',
       AUTH_RATE_LIMIT_MAX: '5',
       AUTH_RATE_LIMIT_WINDOW_MINUTES: '1',
+      JWT_ISSUER: 'shop.example.com',
+      ACCESS_TOKEN_TTL_SEC: '300',
+      REFRESH_TOKEN_TTL_SEC: '86400',
     })
 
     expect(config).toMatchObject({
@@ -32,29 +54,60 @@ describe('loadConfig', () => {
       appOrigin: 'https://shop.example.com',
       sessionTtlDays: 30,
       authRateLimit: { enabled: true, limit: 5, windowMs: 60_000 },
+      jwt: { issuer: 'shop.example.com', accessTokenTtlSec: 300, refreshTokenTtlSec: 86_400 },
     })
   })
 
   it('disables the auth rate limit when AUTH_RATE_LIMIT_MAX is 0', () => {
-    expect(loadConfig({ DATABASE_URL, AUTH_RATE_LIMIT_MAX: '0' }).authRateLimit).toEqual({
+    expect(loadConfig({ ...required, AUTH_RATE_LIMIT_MAX: '0' }).authRateLimit).toEqual({
       enabled: false,
     })
   })
 
   it('treats empty strings as unset', () => {
-    expect(loadConfig({ DATABASE_URL, PORT: '', SESSION_TTL_DAYS: '' })).toMatchObject({
+    expect(
+      loadConfig({ ...required, PORT: '', SESSION_TTL_DAYS: '', ACCESS_TOKEN_TTL_SEC: '' }),
+    ).toMatchObject({
       port: 3001,
       sessionTtlDays: 7,
+      jwt: { accessTokenTtlSec: 900 },
     })
   })
 
-  it('returns a frozen object', () => {
-    expect(Object.isFrozen(loadConfig({ DATABASE_URL }))).toBe(true)
+  it('returns a deeply frozen object', () => {
+    const config = loadConfig(required)
+    expect(Object.isFrozen(config)).toBe(true)
+    expect(Object.isFrozen(config.jwt)).toBe(true)
   })
 
   it('fails with a readable error when DATABASE_URL is missing', () => {
     expect(() => loadConfig({})).toThrow(ConfigError)
-    expect(() => loadConfig({})).toThrow(/DATABASE_URL: is required/)
+    expect(() => loadConfig({ JWT_SECRET })).toThrow(/DATABASE_URL: is required/)
+  })
+
+  it.each([
+    ['missing', {}],
+    ['empty', { JWT_SECRET: '' }],
+  ])('fails when JWT_SECRET is %s', (_, env) => {
+    expect(configErrorFor({ DATABASE_URL, ...env }).issues).toEqual(['JWT_SECRET: is required'])
+  })
+
+  it('rejects a JWT_SECRET shorter than 32 characters', () => {
+    expect(configErrorFor({ DATABASE_URL, JWT_SECRET: 'a'.repeat(31) }).issues).toEqual([
+      'JWT_SECRET: must be at least 32 characters',
+    ])
+  })
+
+  it('never includes the secret in the error message', () => {
+    const secret = 'short-but-sensitive'
+    expect(configErrorFor({ DATABASE_URL, JWT_SECRET: secret }).message).not.toContain(secret)
+  })
+
+  it('rejects a refresh token lifetime that is not longer than the access token lifetime', () => {
+    expect(
+      configErrorFor({ ...required, ACCESS_TOKEN_TTL_SEC: '900', REFRESH_TOKEN_TTL_SEC: '900' })
+        .issues,
+    ).toEqual(['REFRESH_TOKEN_TTL_SEC: must be greater than ACCESS_TOKEN_TTL_SEC'])
   })
 
   it('reports every invalid variable at once', () => {
@@ -62,6 +115,10 @@ describe('loadConfig', () => {
     try {
       loadConfig({
         DATABASE_URL: 'mysql://localhost/app',
+        JWT_SECRET: 'too-short',
+        JWT_ISSUER: '  ',
+        ACCESS_TOKEN_TTL_SEC: '0',
+        REFRESH_TOKEN_TTL_SEC: 'soon',
         PORT: '70000',
         NODE_ENV: 'staging',
         APP_ORIGIN: 'not a url',
@@ -82,6 +139,21 @@ describe('loadConfig', () => {
       'SESSION_TTL_DAYS: must be a positive number of days',
       'AUTH_RATE_LIMIT_MAX: must be 0 (disabled) or a positive number of requests',
       'AUTH_RATE_LIMIT_WINDOW_MINUTES: must be a positive number of minutes',
+      'JWT_SECRET: must be at least 32 characters',
+      'JWT_ISSUER: must not be blank',
+      'ACCESS_TOKEN_TTL_SEC: must be a positive number of seconds',
+      'REFRESH_TOKEN_TTL_SEC: must be a number',
     ])
+  })
+})
+
+describe('loadDatabaseConfig', () => {
+  it('needs only DATABASE_URL, so database tooling runs without the API secrets', () => {
+    expect(loadDatabaseConfig({ DATABASE_URL })).toEqual({ databaseUrl: DATABASE_URL })
+  })
+
+  it('fails with a ConfigError when DATABASE_URL is missing or invalid', () => {
+    expect(() => loadDatabaseConfig({})).toThrow(/DATABASE_URL: is required/)
+    expect(() => loadDatabaseConfig({ DATABASE_URL: 'http://x' })).toThrow(ConfigError)
   })
 })

@@ -1,5 +1,5 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { createTestDb, truncateAll } from '../../test/db.js'
+import { afterAll, beforeEach, expect, it } from 'vitest'
+import { createTestDb, describeWithDb, truncateAll } from '../../test/db.js'
 import { createUserRepository } from '../users/userRepository.js'
 import { EmailTakenError } from './errors.js'
 import { createSessionRepository } from './sessionRepository.js'
@@ -21,7 +21,7 @@ afterAll(async () => {
   await pool.end()
 })
 
-describe('userRepository', () => {
+describeWithDb('userRepository', () => {
   it('creates a user with a normalised email and returns it without the hash', async () => {
     const user = await users.create(newUser)
 
@@ -61,7 +61,7 @@ describe('userRepository', () => {
   })
 })
 
-describe('sessionRepository', () => {
+describeWithDb('sessionRepository', () => {
   it('finds a valid session with its user, and nothing once deleted', async () => {
     const user = await users.create(newUser)
     const hash = hashSessionToken('token-a')

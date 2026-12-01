@@ -2,7 +2,7 @@
 
 ## Web app
 
-The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev:all` (see [Setup](#setup)); Vite proxies `/api` to the API, so the session cookie stays same-origin.
+The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the session cookie stays same-origin.
 
 ### Pages
 
@@ -42,7 +42,7 @@ Styling is plain CSS (`src/index.css`, `src/App.css`).
 
 ### Troubleshooting
 
-`npm run dev`, `npm run dev:server` and `npm run build` first run `scripts/check-deps.mjs`, which stops with "Dependencies are not installed … Run `npm install`" if any package from `package.json` is missing from `node_modules`. Without that check, a `vite` from somewhere else on your `PATH` would start and fail with `Cannot find package 'vite' imported from …/vite.config.ts`. Run `npm install` (or `npm ci`) and try again. You also need to do this after pulling changes that add a dependency.
+`npm run dev`, `npm run dev:client`, `npm run dev:server` and `npm run build` first run `scripts/check-deps.mjs`, which stops with "Dependencies are not installed … Run `npm install`" if any package from `package.json` is missing from `node_modules`. Without that check, a `vite` from somewhere else on your `PATH` would start and fail with `Cannot find package 'vite' imported from …/vite.config.ts`. Run `npm install` (or `npm ci`) and try again. You also need to do this after pulling changes that add a dependency.
 
 If another app already uses port 5173, Vite silently starts on 5174 instead. The browser then sends `Origin: http://localhost:5174`, which does not match `APP_ORIGIN`, so signup, login and logout all fail with `403 CSRF_REJECTED`. Set `APP_ORIGIN` to the URL Vite printed, or free port 5173.
 
@@ -59,12 +59,14 @@ The API is an Express 5 + PostgreSQL server in `server/`, sharing the root `pack
 
 ```sh
 npm install
-cp .env.example .env        # local placeholders; edit if needed
+cp .env.example .env        # local placeholders; then set JWT_SECRET (see below)
 npm run db:up               # starts postgres on 127.0.0.1:5432, creates `app` and `app_test`
 npm run db:migrate          # applies server/migrations to DATABASE_URL
-npm run dev:all             # Vite on :5173 + API on :3001 (Vite proxies /api to the API)
-curl localhost:3001/api/health   # {"status":"ok"}
+npm run dev                 # Vite on :5173 + API on :3001 (Vite proxies /api to the API)
+curl localhost:5173/api/health   # {"status":"ok"}, through the Vite proxy
 ```
+
+`JWT_SECRET` is empty in `.env.example`, so the API will not start until you set it. Generate one with `openssl rand -base64 48` and paste it into `.env`. Never commit `.env`; only `.env.example` is tracked.
 
 If port 5432 is already in use, set `POSTGRES_PORT` (e.g. `POSTGRES_PORT=55432 npm run db:up`) and update the port in `DATABASE_URL` / `TEST_DATABASE_URL`.
 
@@ -83,33 +85,52 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `SESSION_TTL_DAYS`  | no       | `7`                     | Session lifetime; also the `sid` cookie's `Max-Age` |
 | `AUTH_RATE_LIMIT_MAX` | no     | `10`                    | Requests per IP per window, counted separately for signup and login. `0` disables the limit |
 | `AUTH_RATE_LIMIT_WINDOW_MINUTES` | no | `15`             | Length of the rate-limit window                  |
-| `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated |
+| `JWT_SECRET`        | yes      |                         | At least 32 characters; signs access tokens (HS256). Never log or commit it |
+| `JWT_ISSUER`        | no       | `ecommerce-api`         | `iss` claim of access tokens                     |
+| `ACCESS_TOKEN_TTL_SEC` | no    | `900`                   | Access token lifetime (15 minutes)               |
+| `REFRESH_TOKEN_TTL_SEC` | no   | `604800`                | Refresh token lifetime (7 days); must be longer than the access token's |
+| `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated. Optional: without it, database-backed tests are skipped |
+| `REQUIRE_TEST_DATABASE` | no   |                         | `true` makes a missing `TEST_DATABASE_URL` fail the test run instead of skipping (use in CI) |
+
+Migrations only need `DATABASE_URL`, so they run without `JWT_SECRET` (e.g. in a deploy step). `npm run db:migrate` uses `tsx`, a dev dependency, so it is not available after `npm ci --omit=dev`. In a production install, run the compiled CLI instead: `node dist-server/migrate.js` (built by `npm run build:server`). It reads the SQL files from `server/migrations` relative to the working directory, or from a directory passed as the first argument, so ship that folder with the build.
 
 ### Scripts
 
 | Script                           | What it does                                                    |
 | -------------------------------- | --------------------------------------------------------------- |
+| `npm run dev`                    | Web app and API together (`concurrently`)                       |
+| `npm run dev:client`             | Web app only (Vite)                                             |
 | `npm run dev:server`             | API with reload (`tsx watch`)                                   |
-| `npm run dev:all`                | Web app and API together                                        |
+| `npm run build`                  | Type-checks and builds the web app to `dist/` and the API to `dist-server/` |
+| `npm run build:client`           | Web app only                                                    |
 | `npm run build:server`           | Compiles the API to `dist-server/`                              |
 | `npm run start:server`           | Runs the compiled API from `dist-server/`                       |
 | `npm run db:up`                  | `docker compose up -d`, waits until postgres is healthy         |
-| `npm run db:migrate`             | Applies pending migrations                                      |
-| `npm run db:migrate:down`        | Reverts the most recent migration                               |
-| `npm run db:migrate:create name` | Creates a new SQL migration in `server/migrations/`             |
-| `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); needs `TEST_DATABASE_URL` |
-| `npm run test:server`            | Server tests only; needs `TEST_DATABASE_URL` and the database   |
+| `npm run db:migrate`             | Applies pending migrations; a no-op when up to date. Optional argument: the migrations directory |
+| `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); database-backed tests are skipped without `TEST_DATABASE_URL` |
+| `npm run test:server`            | Server tests only; database-backed tests need `TEST_DATABASE_URL` |
 | `npm run test:web`               | Web tests only (jsdom); no database needed                      |
 | `npx vitest run --project scripts` | Tests for `scripts/` (dependency check); no database needed   |
 
+`npm run dev` now starts both the web app and the API; the old `dev:all` script was removed, and plain Vite is `npm run dev:client`. `db:migrate:down` and `db:migrate:create` were removed with node-pg-migrate: there are no down migrations, and you create a migration by adding the next numbered `.sql` file by hand.
+
 ### Migrations
 
-Migrations are plain SQL files in `server/migrations/`, run by [node-pg-migrate](https://salsita.github.io/node-pg-migrate/). Each file has a `-- Up Migration` and a `-- Down Migration` section. Write them so the previous app version keeps working while they run (add first, remove in a later release).
+Migrations are plain SQL files in `server/migrations/`, named `<number>_<name>.sql` (e.g. `003_orders.sql`). The runner (`server/src/db/migrate.ts`, CLI `server/src/migrate.ts`) applies them in ascending numeric order and records each file name in the `schema_migrations` table, so running it again applies nothing. Each file runs in its own transaction together with its bookkeeping row: a failing file is rolled back and stops the run, and the files before it stay applied. A PostgreSQL advisory lock stops two processes from migrating at the same time.
 
-The first migration creates:
+Rules for new migrations:
 
-- `users`: `id` (uuid, generated), `email`, `name`, `password_hash`, `created_at`, `updated_at`. `email` is unique and must be stored lower-case (a check constraint rejects anything else), so normalise it before you insert it.
-- `sessions`: `id_hash` (bytea primary key, a hash of the session token; the raw token is never stored), `user_id` (references `users`, deleted together with the user), `expires_at`, `created_at`. Both `user_id` and `expires_at` are indexed.
+- Never edit or rename a file that has been applied anywhere; add a new one.
+- Migrations are forward-only (no down migrations). Undo a change with a new migration.
+- Keep the previous app version working while a migration runs (add first, remove in a later release).
+- Statements that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, are not supported yet.
+
+Current schema:
+
+- `001_auth.sql`: the `citext` extension; `users`: `id` (uuid, generated), `email` (citext, unique, so case-insensitive), `name`, `password_hash`, `created_at`, `updated_at`; `refresh_tokens`: `id` (uuid, the token's `jti`), `user_id` (references `users`, deleted with the user), `family_id`, `token_hash` (SHA-256, 32 bytes, unique), `expires_at`, `revoked_at`, `replaced_by` (references `refresh_tokens`), `created_at`, indexed on `user_id` and `family_id`.
+- `002_sessions.sql`: `sessions` for the cookie-based auth: `id_hash` (bytea primary key, a hash of the session token), `user_id` (references `users`, deleted with the user), `expires_at`, `created_at`; indexed on `user_id` and `expires_at`.
+
+**Upgrading a database migrated with node-pg-migrate** (before `schema_migrations` existed): just run `npm run db:migrate`. Both files only create what is missing, and `001_auth.sql` converts `users.email` from text to citext and drops the old lower-case check, keeping all data. That conversion rewrites `users` and rebuilds its email index under an exclusive lock, so logins and signups wait until it finishes: on a large table, run it during low traffic. The old `pgmigrations` table is no longer used; drop it once every environment is migrated.
 
 ### API endpoints
 
@@ -150,7 +171,7 @@ Cookie-based sessions, implemented in `server/src/auth/`.
 
 ### Tests
 
-For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test. Build the app with `loadConfig({ ..., AUTH_RATE_LIMIT_MAX: '0' })` to switch the rate limiter off, and pass a fake `passwordHasher` to `createApp` when a test does not need real argon2 hashing.
+For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup, using the same runner) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test, and wrap suites that query it in `describeWithDb(...)`. When `TEST_DATABASE_URL` is unset, those suites are skipped with a warning and the rest (config, health route, migration file loading, startup errors) still run; set `REQUIRE_TEST_DATABASE=true` (e.g. in CI) to fail instead of skipping. Build a config with `testConfig({ AUTH_RATE_LIMIT_MAX: '0' })` from `server/test/config.ts` (it fills in `DATABASE_URL`, `NODE_ENV=test` and a test-only `JWT_SECRET`) to switch the rate limiter off, and pass a fake `passwordHasher` to `createApp` when a test does not need real argon2 hashing.
 
 ### Error responses
 

@@ -1,26 +1,24 @@
 import request from 'supertest'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTestDb, truncateAll } from '../test/db.js'
+import { testConfig } from '../test/config.js'
+import { createTestDb, describeWithDb, truncateAll } from '../test/db.js'
 import { createApp } from './app.js'
-import { loadConfig } from './config.js'
 import type { Db } from './db/pool.js'
 import type { Logger } from './logger.js'
 
 const { db, pool } = createTestDb()
-const config = loadConfig({ DATABASE_URL: 'postgres://unused@localhost/unused', NODE_ENV: 'test' })
+const config = testConfig()
 const silentLogger: Logger = { info: vi.fn(), error: vi.fn() }
+/** A database that always answers; for tests that exercise HTTP behaviour only. */
+const healthyDb: Db = { query: () => Promise.resolve({ rows: [], rowCount: 0 }) }
 
 afterAll(async () => {
   await pool.end()
 })
 
 describe('GET /api/health', () => {
-  beforeEach(async () => {
-    await truncateAll(db)
-  })
-
-  it('returns 200 {status:"ok"} when the test database is reachable', async () => {
-    const app = createApp({ db, config, logger: silentLogger })
+  it('returns 200 {status:"ok"} when the database answers', async () => {
+    const app = createApp({ db: healthyDb, config, logger: silentLogger })
 
     const res = await request(app).get('/api/health')
 
@@ -42,8 +40,23 @@ describe('GET /api/health', () => {
   })
 })
 
+describeWithDb('GET /api/health against the test database', () => {
+  beforeEach(async () => {
+    await truncateAll(db)
+  })
+
+  it('returns 200 {status:"ok"} when the test database is reachable', async () => {
+    const app = createApp({ db, config, logger: silentLogger })
+
+    const res = await request(app).get('/api/health')
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ status: 'ok' })
+  })
+})
+
 describe('app middleware', () => {
-  const app = createApp({ db, config, logger: silentLogger })
+  const app = createApp({ db: healthyDb, config, logger: silentLogger })
 
   it('returns a JSON 404 for unknown routes', async () => {
     const res = await request(app).get('/api/does-not-exist')
@@ -80,7 +93,7 @@ describe('app middleware', () => {
   })
 })
 
-describe('truncateAll', () => {
+describeWithDb('truncateAll', () => {
   it('empties application tables', async () => {
     await db.query(
       `INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3)`,
