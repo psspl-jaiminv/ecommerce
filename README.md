@@ -21,7 +21,7 @@ Then open <http://localhost:5173/signup>.
 
 - **Port 5432 taken?** Start the database on another host port, e.g. `POSTGRES_PORT=55433 npm run db:up` (or set `POSTGRES_PORT` in `.env`), and change the port in both `DATABASE_URL` and `TEST_DATABASE_URL` in `.env` to match, before `npm run db:migrate`.
 - **Port 5173 taken?** `npm run dev` stops with a "Port 5173 is already in use" error rather than picking another port. Set `WEB_PORT` (e.g. `WEB_PORT=5180`) and `APP_ORIGIN=http://localhost:5180` in `.env`; the two must name the same port, or signup and login fail with `403 CSRF_REJECTED`.
-- **Production build:** `npm run build && npm run preview` serves the built client from `dist/` on the same `WEB_PORT`, with the same `/api` proxy, so run the API alongside it (`npm run dev:server`, or `npm run start:server` after the build). `curl localhost:5173/api/health` returns `{"status":"ok"}` through either server.
+- **Production build:** `npm run build && npm run preview` serves the built client from `dist/` on the same `WEB_PORT`, with the same `/api` proxy, so run the API alongside it (`npm run dev:server`, or `npm run start:server` after the build). `curl localhost:${WEB_PORT:-5173}/api/health` returns `{"status":"ok"}` through either server. Both use `WEB_PORT`, so the same `APP_ORIGIN` works for dev and preview.
 
 #### Smoke checklist
 
@@ -145,8 +145,8 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated. Optional: without it, database-backed tests are skipped |
 | `REQUIRE_TEST_DATABASE` | no   |                         | `true` makes a missing `TEST_DATABASE_URL` fail the test run instead of skipping (use in CI) |
 | `WEB_PORT`          | no       | `5173`                  | Read by Vite, not the API: port of `npm run dev`, `dev:client` and `preview`. Vite exits if it is taken (`strictPort`). `APP_ORIGIN` must use the same port |
-| `POSTGRES_USER`     | no       | `app`                   | Read by `docker compose` (`npm run db:up`), not the API. Keep `DATABASE_URL` / `TEST_DATABASE_URL` in sync |
-| `POSTGRES_PASSWORD` | no       | `app`                   | Read by `docker compose`, as above                |
+| `POSTGRES_USER`     | no       | `app`                   | Read by `docker compose` (`npm run db:up`), not the API. Keep `DATABASE_URL` / `TEST_DATABASE_URL` in sync. Only used when the volume is created: after changing it, run `docker compose down -v` |
+| `POSTGRES_PASSWORD` | no       | `app`                   | Read by `docker compose`, as above (also only on a fresh volume) |
 | `POSTGRES_PORT`     | no       | `5432`                  | Read by `docker compose`: host port of the local database. `DATABASE_URL` and `TEST_DATABASE_URL` must use the same port |
 
 `.env.example` lists every variable above with its default (`WEB_PORT` and the `POSTGRES_*` overrides commented out); keep the two in sync.
@@ -173,7 +173,7 @@ Migrations only need `DATABASE_URL`, so they run without `JWT_SECRET` (e.g. in a
 | `npm run test:server`            | Server tests only; database-backed tests need `TEST_DATABASE_URL` |
 | `npm run test:web`               | Web tests only (jsdom); no database needed                      |
 | `npx vitest run --project scripts` | Tests for `scripts/` (dependency check); no database needed   |
-| `npx vitest run --project config` | Tests for `config/` (the `WEB_PORT` parser used by `vite.config.ts`); no database needed |
+| `npx vitest run --project config` | Tests for `config/` (the `WEB_PORT` parser used by `vite.config.ts`) and a check that `.env.example` matches the Configuration table; no database needed |
 
 `npm run dev` now starts both the web app and the API; the old `dev:all` script was removed, and plain Vite is `npm run dev:client`. `db:migrate:down` and `db:migrate:create` were removed with node-pg-migrate: there are no down migrations, and you create a migration by adding the next numbered `.sql` file by hand.
 
