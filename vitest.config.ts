@@ -31,6 +31,14 @@ export default defineConfig({
           include: ['scripts/**/*.test.mjs'],
         },
       },
+      {
+        test: {
+          name: 'config',
+          environment: 'node',
+          // Helpers used by vite.config.ts.
+          include: ['config/**/*.test.ts'],
+        },
+      },
     ],
   },
 })
