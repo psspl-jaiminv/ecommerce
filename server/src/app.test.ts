@@ -1,13 +1,13 @@
 import request from 'supertest'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { testConfig } from '../test/config.js'
 import { createTestDb, truncateAll } from '../test/db.js'
 import { createApp } from './app.js'
-import { loadConfig } from './config.js'
 import type { Db } from './db/pool.js'
 import type { Logger } from './logger.js'
 
 const { db, pool } = createTestDb()
-const config = loadConfig({ DATABASE_URL: 'postgres://unused@localhost/unused', NODE_ENV: 'test' })
+const config = testConfig()
 const silentLogger: Logger = { info: vi.fn(), error: vi.fn() }
 
 afterAll(async () => {

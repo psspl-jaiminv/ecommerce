@@ -1,9 +1,16 @@
+import { fileURLToPath } from 'node:url'
 import type pg from 'pg'
 import { createDb, createPool, type Db } from '../src/db/pool.js'
 import { getTestDatabaseUrl } from './env.js'
 
-/** Tables managed by tooling rather than the app; never truncated. */
-const PRESERVED_TABLES = new Set(['pgmigrations'])
+/** The real migrations directory, `server/migrations`. */
+export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url))
+
+/**
+ * Tables managed by tooling rather than the app; never truncated.
+ * `pgmigrations` is left over in databases migrated by the former node-pg-migrate setup.
+ */
+const PRESERVED_TABLES = new Set(['schema_migrations', 'pgmigrations'])
 
 export interface TestDb {
   readonly db: Db

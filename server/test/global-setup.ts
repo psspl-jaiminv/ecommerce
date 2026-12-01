@@ -1,18 +1,18 @@
-import { fileURLToPath } from 'node:url'
-import { runner } from 'node-pg-migrate'
+import { loadMigrations, migrate } from '../src/db/migrate.js'
+import { createPool } from '../src/db/pool.js'
+import { MIGRATIONS_DIR } from './db.js'
 import { getTestDatabaseUrl } from './env.js'
-
-const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url))
 
 /** Vitest global setup: bring the test database schema up to date once per run. */
 export default async function setup(): Promise<void> {
-  await runner({
-    databaseUrl: getTestDatabaseUrl(),
-    dir: MIGRATIONS_DIR,
-    migrationsTable: 'pgmigrations',
-    direction: 'up',
-    count: Infinity,
-    advisoryLockMode: 'wait',
-    log: () => {},
-  })
+  const pool = createPool({ databaseUrl: getTestDatabaseUrl() })
+  try {
+    await migrate({
+      pool,
+      migrations: await loadMigrations(MIGRATIONS_DIR),
+      logger: { info: () => {} },
+    })
+  } finally {
+    await pool.end()
+  }
 }

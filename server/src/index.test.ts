@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { TEST_JWT_SECRET } from '../test/config.js'
 import { getTestDatabaseUrl } from '../test/env.js'
 
 /**
@@ -90,7 +91,7 @@ describe('server entry point', () => {
   it(
     'exits non-zero with a clear config error when DATABASE_URL is missing',
     async () => {
-      const server = startServer(baseEnv())
+      const server = startServer({ ...baseEnv(), JWT_SECRET: TEST_JWT_SECRET })
 
       const exit = await server.exited
 
@@ -102,6 +103,26 @@ describe('server entry point', () => {
     START_TIMEOUT_MS,
   )
 
+  it.each([
+    ['missing', undefined, 'JWT_SECRET: is required'],
+    ['shorter than 32 characters', 'x'.repeat(31), 'JWT_SECRET: must be at least 32 characters'],
+  ])(
+    'exits non-zero with a clear config error when JWT_SECRET is %s',
+    async (_, secret, message) => {
+      const env: NodeJS.ProcessEnv = { ...baseEnv(), DATABASE_URL: getTestDatabaseUrl() }
+      if (secret !== undefined) env.JWT_SECRET = secret
+      const server = startServer(env)
+
+      const exit = await server.exited
+
+      expect(exit.code).toBe(1)
+      expect(server.output()).toContain('Invalid server configuration')
+      expect(server.output()).toContain(message)
+      expect(server.output()).not.toMatch(/\n\s+at /)
+    },
+    START_TIMEOUT_MS,
+  )
+
   it(
     'serves GET /api/health and shuts down cleanly on SIGTERM',
     async () => {
@@ -109,6 +130,7 @@ describe('server entry point', () => {
       const server = startServer({
         ...baseEnv(),
         DATABASE_URL: getTestDatabaseUrl(),
+        JWT_SECRET: TEST_JWT_SECRET,
         PORT: String(port),
         NODE_ENV: 'test',
       })

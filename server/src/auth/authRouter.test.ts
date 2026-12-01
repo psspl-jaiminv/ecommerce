@@ -1,6 +1,7 @@
 import type { Express } from 'express'
 import request from 'supertest'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TEST_JWT_SECRET } from '../../test/config.js'
 import { createTestDb, truncateAll } from '../../test/db.js'
 import { createApp } from '../app.js'
 import { loadConfig } from '../config.js'
@@ -12,6 +13,7 @@ const APP_ORIGIN = 'http://localhost:5173'
 const baseEnv = {
   DATABASE_URL: 'postgres://unused@localhost/unused',
   NODE_ENV: 'test',
+  JWT_SECRET: TEST_JWT_SECRET,
   APP_ORIGIN,
   AUTH_RATE_LIMIT_MAX: '0',
 }
