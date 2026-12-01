@@ -311,6 +311,17 @@ describe('POST /api/auth/refresh', () => {
     expect((await client(app).refresh(rotated)).status).toBe(401)
   })
 
+  it('revokes only the reused family, leaving other logins active', async () => {
+    const { app } = buildApp()
+    const original = rtValue(await client(app).signup())
+    const otherLogin = rtValue(await client(app).login())
+    await client(app).refresh(original)
+
+    expect((await client(app).refresh(original)).status).toBe(401)
+
+    expect((await client(app).refresh(otherLogin)).status).toBe(200)
+  })
+
   it('returns 401 and clears the cookie without a cookie or with an unknown token', async () => {
     const { app } = buildApp()
 
