@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { TEST_JWT_SECRET } from '../test/config.js'
 import { TEST_DATABASE_URL } from '../test/db.js'
+import { configHelpHint } from './configHelp.js'
 
 /**
  * Starts the real entry point (`index.ts`) in a child process, the way
@@ -87,18 +88,26 @@ function freePort(): Promise<number> {
   })
 }
 
+/** The config issues come first, then the setup hint. */
+function expectConfigErrorWithHint(output: string, issue: string): void {
+  expect(output).toContain('Invalid server configuration')
+  expect(output).toContain(issue)
+  expect(output).toContain(configHelpHint())
+  expect(output.indexOf(issue)).toBeLessThan(output.indexOf(configHelpHint()))
+  expect(output).not.toMatch(/\n\s+at /) // no stack trace
+}
+
 describe('server entry point', () => {
   it(
-    'exits non-zero with a clear config error when DATABASE_URL is missing',
+    'exits non-zero with a clear config error and a setup hint when DATABASE_URL is missing',
     async () => {
       const server = startServer({ ...baseEnv(), JWT_SECRET: TEST_JWT_SECRET })
 
       const exit = await server.exited
 
       expect(exit.code).toBe(1)
-      expect(server.output()).toContain('Invalid server configuration')
-      expect(server.output()).toContain('DATABASE_URL: is required')
-      expect(server.output()).not.toMatch(/\n\s+at /) // no stack trace
+      expectConfigErrorWithHint(server.output(), 'DATABASE_URL: is required')
+      expect(server.output()).not.toContain(TEST_JWT_SECRET) // never print env values
     },
     START_TIMEOUT_MS,
   )
@@ -107,22 +116,21 @@ describe('server entry point', () => {
     ['missing', undefined, 'JWT_SECRET: is required'],
     ['shorter than 32 characters', 'x'.repeat(31), 'JWT_SECRET: must be at least 32 characters'],
   ])(
-    'exits non-zero with a clear config error when JWT_SECRET is %s',
+    'exits non-zero with a clear config error and a setup hint when JWT_SECRET is %s',
     async (_, secret, message) => {
       // Config is rejected before any connection is made, so the URL is never dialled.
-      const env: NodeJS.ProcessEnv = {
-        ...baseEnv(),
-        DATABASE_URL: 'postgres://unused@127.0.0.1:1/unused',
-      }
+      const databaseUrl = 'postgres://unused@127.0.0.1:1/unused'
+      const env: NodeJS.ProcessEnv = { ...baseEnv(), DATABASE_URL: databaseUrl }
       if (secret !== undefined) env.JWT_SECRET = secret
       const server = startServer(env)
 
       const exit = await server.exited
 
       expect(exit.code).toBe(1)
-      expect(server.output()).toContain('Invalid server configuration')
-      expect(server.output()).toContain(message)
-      expect(server.output()).not.toMatch(/\n\s+at /)
+      expectConfigErrorWithHint(server.output(), message)
+      // never print env values
+      expect(server.output()).not.toContain(databaseUrl)
+      if (secret !== undefined) expect(server.output()).not.toContain(secret)
     },
     START_TIMEOUT_MS,
   )
