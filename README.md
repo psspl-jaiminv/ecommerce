@@ -2,7 +2,7 @@
 
 ## Web app
 
-The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the session cookie stays same-origin.
+The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the `rt` refresh cookie stays same-origin.
 
 > **Known gap:** the web app below still targets the former cookie-session API. Since the API moved to JWT access tokens and refresh cookies, signing in works, but a page reload signs the user out (there is no Bearer token for `/me`), logout returns 403 (no `X-Requested-With` header) and the home page has no `name` to show. The web client is being moved to the new contract next.
 
