@@ -2,7 +2,9 @@
 
 ## Web app
 
-The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the session cookie stays same-origin.
+The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the `rt` refresh cookie stays same-origin.
+
+> **Known gap:** the web app below still targets the former cookie-session API. Since the API moved to JWT access tokens and refresh cookies, signing in works, but a page reload signs the user out (there is no Bearer token for `/me`), logout returns 403 (no `X-Requested-With` header) and the home page has no `name` to show. The web client is being moved to the new contract next.
 
 ### Pages
 
@@ -82,15 +84,18 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `PORT`              | no       | `3001`                  |                                                  |
 | `NODE_ENV`          | no       | `development`           | `development`, `test` or `production`            |
 | `APP_ORIGIN`        | no       | `http://localhost:5173` | Origin of the web app. Non-GET requests sending any other `Origin` are rejected (see [Authentication](#authentication)) |
-| `SESSION_TTL_DAYS`  | no       | `7`                     | Session lifetime; also the `sid` cookie's `Max-Age` |
 | `AUTH_RATE_LIMIT_MAX` | no     | `10`                    | Requests per IP per window, counted separately for signup and login. `0` disables the limit |
-| `AUTH_RATE_LIMIT_WINDOW_MINUTES` | no | `15`             | Length of the rate-limit window                  |
+| `REFRESH_RATE_LIMIT_MAX` | no  | `60`                    | Requests per IP per window for `POST /api/auth/refresh`. `0` disables the limit |
+| `AUTH_RATE_LIMIT_WINDOW_MINUTES` | no | `15`             | Length of the rate-limit window (shared by both limits) |
 | `JWT_SECRET`        | yes      |                         | At least 32 characters; signs access tokens (HS256). Never log or commit it |
 | `JWT_ISSUER`        | no       | `ecommerce-api`         | `iss` claim of access tokens                     |
+| `JWT_AUDIENCE`      | no       | `ecommerce-web`         | `aud` claim of access tokens; tokens for another audience are rejected |
 | `ACCESS_TOKEN_TTL_SEC` | no    | `900`                   | Access token lifetime (15 minutes)               |
-| `REFRESH_TOKEN_TTL_SEC` | no   | `604800`                | Refresh token lifetime (7 days); must be longer than the access token's |
+| `REFRESH_TOKEN_TTL_SEC` | no   | `604800`                | Refresh token lifetime (7 days); also the `rt` cookie's `Max-Age`. Must be longer than the access token's |
 | `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated. Optional: without it, database-backed tests are skipped |
 | `REQUIRE_TEST_DATABASE` | no   |                         | `true` makes a missing `TEST_DATABASE_URL` fail the test run instead of skipping (use in CI) |
+
+`SESSION_TTL_DAYS` was removed with the cookie-session auth; if it is still set it is ignored.
 
 Migrations only need `DATABASE_URL`, so they run without `JWT_SECRET` (e.g. in a deploy step). `npm run db:migrate` uses `tsx`, a dev dependency, so it is not available after `npm ci --omit=dev`. In a production install, run the compiled CLI instead: `node dist-server/migrate.js` (built by `npm run build:server`). It reads the SQL files from `server/migrations` relative to the working directory, or from a directory passed as the first argument, so ship that folder with the build.
 
@@ -128,50 +133,73 @@ Rules for new migrations:
 Current schema:
 
 - `001_auth.sql`: the `citext` extension; `users`: `id` (uuid, generated), `email` (citext, unique, so case-insensitive), `name`, `password_hash`, `created_at`, `updated_at`; `refresh_tokens`: `id` (uuid, the token's `jti`), `user_id` (references `users`, deleted with the user), `family_id`, `token_hash` (SHA-256, 32 bytes, unique), `expires_at`, `revoked_at`, `replaced_by` (references `refresh_tokens`), `created_at`, indexed on `user_id` and `family_id`.
-- `002_sessions.sql`: `sessions` for the cookie-based auth: `id_hash` (bytea primary key, a hash of the session token), `user_id` (references `users`, deleted with the user), `expires_at`, `created_at`; indexed on `user_id` and `expires_at`.
+- `002_sessions.sql`: `sessions` for the former cookie-based auth: `id_hash` (bytea primary key, a hash of the session token), `user_id` (references `users`, deleted with the user), `expires_at`, `created_at`; indexed on `user_id` and `expires_at`. No longer used by the API since the JWT auth replaced it; drop it in a later migration.
+- `003_users_name_optional.sql`: `users.name` becomes nullable, because the JWT signup only collects email and password.
 
 **Upgrading a database migrated with node-pg-migrate** (before `schema_migrations` existed): just run `npm run db:migrate`. Both files only create what is missing, and `001_auth.sql` converts `users.email` from text to citext and drops the old lower-case check, keeping all data. That conversion rewrites `users` and rebuilds its email index under an exclusive lock, so logins and signups wait until it finishes: on a large table, run it during low traffic. The old `pgmigrations` table is no longer used; drop it once every environment is migrated.
 
 ### API endpoints
 
-| Method and path         | Auth   | Request body                  | Success                        | Errors |
-| ----------------------- | ------ | ----------------------------- | ------------------------------ | ------ |
-| `GET /api/health`       | –      | –                             | `200 {"status":"ok"}`          | `503 SERVICE_UNAVAILABLE` when the database does not answer |
-| `POST /api/auth/signup` | –      | `{ name, email, password }`   | `201 { user }` + `sid` cookie  | `400 VALIDATION_ERROR`, `409 EMAIL_TAKEN`, `429 RATE_LIMITED` |
-| `POST /api/auth/login`  | –      | `{ email, password }`         | `200 { user }` + `sid` cookie  | `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `429 RATE_LIMITED` |
-| `POST /api/auth/logout` | cookie (optional) | none (still send `Content-Type: application/json`) | `204`, session deleted and cookie cleared | – (idempotent: works without a session) |
-| `GET /api/auth/me`      | cookie | –                             | `200 { user }`                 | `401 UNAUTHENTICATED` |
+| Method and path          | Auth | Request | Success | Errors |
+| ------------------------ | ---- | ------- | ------- | ------ |
+| `GET /api/health`        | – | – | `200 {"status":"ok"}` | `503 SERVICE_UNAVAILABLE` when the database does not answer |
+| `POST /api/auth/signup`  | – | `{ email, password }` | `201 { user, accessToken }` + `rt` cookie | `400 VALIDATION_ERROR`, `409 EMAIL_TAKEN`, `429 RATE_LIMITED` |
+| `POST /api/auth/login`   | – | `{ email, password }` | `200 { user, accessToken }` + `rt` cookie | `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `429 RATE_LIMITED` |
+| `POST /api/auth/refresh` | `rt` cookie + `X-Requested-With: fetch` | no body | `200 { accessToken }` + rotated `rt` cookie | `401 UNAUTHENTICATED` (cookie cleared), `403 CSRF_REJECTED`, `429 RATE_LIMITED` |
+| `POST /api/auth/logout`  | `X-Requested-With: fetch`; `rt` cookie optional | no body | `204`, token revoked and cookie cleared | `403 CSRF_REJECTED` |
+| `GET /api/auth/me`       | `Authorization: Bearer <accessToken>` | – | `200 { user }` | `401 UNAUTHENTICATED` (with `WWW-Authenticate: Bearer`) |
 
-`user` is `{ id, email, name, createdAt }` (`createdAt` is an ISO 8601 string); the password hash is never returned. Auth responses send `Cache-Control: no-store`.
+`user` is `{ id, email, createdAt }` (`createdAt` is an ISO 8601 string); the password hash is never returned. All auth responses send `Cache-Control: no-store`. Every non-GET request must also send `Content-Type: application/json`, even without a body (see CSRF below).
 
-Unknown routes return `404` with the error shape below. JSON request bodies are limited to 10 kB. Any non-GET/HEAD/OPTIONS request without `Content-Type: application/json`, or with a foreign `Origin`, is rejected with `403 CSRF_REJECTED`.
+Unknown routes return `404` with the error shape below. JSON request bodies are limited to 10 kB.
 
-Example with curl (keeps the cookie in `cookies.txt`):
+Example with curl (keeps the refresh cookie in `cookies.txt`):
 
 ```sh
 curl -i -c cookies.txt -H 'Content-Type: application/json' \
-  -d '{"name":"Ada","email":"ada@example.com","password":"correct horse"}' \
+  -d '{"email":"ada@example.com","password":"correct horse"}' \
   localhost:3001/api/auth/signup
-curl -b cookies.txt localhost:3001/api/auth/me
-curl -i -b cookies.txt -c cookies.txt -X POST -H 'Content-Type: application/json' \
+# use the accessToken from the response body:
+curl -H "Authorization: Bearer $ACCESS_TOKEN" localhost:3001/api/auth/me
+curl -i -b cookies.txt -c cookies.txt -X POST \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' \
+  localhost:3001/api/auth/refresh
+curl -i -b cookies.txt -c cookies.txt -X POST \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: fetch' \
   localhost:3001/api/auth/logout
 ```
 
+Note: the refresh cookie has `Path=/api/auth`, so the curl cookie jar only sends it to the auth endpoints, as a browser would.
+
 ### Authentication
 
-Cookie-based sessions, implemented in `server/src/auth/`.
+Short-lived JWT access tokens plus rotating, revocable refresh tokens, implemented in `server/src/auth/`:
 
-- **Input rules:** `name` is trimmed, 1–100 characters. `email` is trimmed, lower-cased and at most 254 characters, so `Ada@Example.com` and `ada@example.com` are the same account. `password` is 8–128 characters at signup (1–128 at login) and is never trimmed.
-- **Passwords** are hashed with argon2id (library defaults: 64 MiB, t=3, p=4). Login with an unknown email still runs a dummy verify, and a wrong password and an unknown email return the same `401` body, so accounts cannot be enumerated.
-- **Sessions:** the token is 32 random bytes (base64url) sent in the `sid` cookie (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` = `SESSION_TTL_DAYS`, `Secure` when `NODE_ENV=production`). Only its SHA-256 is stored in `sessions.id_hash`; a database leak does not expose usable tokens. Expired sessions are rejected and are deleted opportunistically on each successful login.
-- **CSRF:** a global guard (`server/src/http/middleware/csrfGuard.ts`) runs before body parsing. Every state-changing request must send `Content-Type: application/json` (HTML forms cannot), and if an `Origin` header is present it must equal `APP_ORIGIN`. New endpoints that accept other content types (file uploads, webhooks) need an explicit exemption.
-- **Rate limiting:** signup and login each allow `AUTH_RATE_LIMIT_MAX` requests per IP per `AUTH_RATE_LIMIT_WINDOW_MINUTES`, then return `429 RATE_LIMITED` with a `Retry-After` header. Counters are in memory, so they are per process and reset on restart. Express `trust proxy` is not configured yet, so behind a load balancer or reverse proxy every client shares the proxy's IP and therefore one bucket. Configure it before deploying behind a proxy.
-- **Protected routes:** mount `requireAuth` (`server/src/http/middleware/requireAuth.ts`) and read the user with `authenticatedUser(req)`; requests without a valid session get `401 UNAUTHENTICATED`.
-- **Logging:** passwords, tokens and request bodies are never logged.
+| File | Responsibility |
+| ---- | -------------- |
+| `passwords.ts` | argon2id hashing; a verifier that checks a dummy hash when the email is unknown |
+| `tokens.ts` | signing and verifying access JWTs (`jose`, clock injected); generating and SHA-256-hashing refresh tokens |
+| `repository.ts` | typed SQL for `users` and `refresh_tokens` |
+| `service.ts` | signup, login, refresh (rotation and reuse detection), logout; returns discriminated-union results instead of throwing |
+| `routes.ts` | the `/api/auth` router: zod validation (`schemas.ts`), the `rt` cookie (`refreshCookie.ts`), rate limits, mapping results to HTTP errors |
+
+- **Input rules:** `email` is trimmed, lower-cased and at most 254 characters; `users.email` is also `citext`, so `Ada@Example.com` and `ada@example.com` are one account. `password` is 8–128 characters at signup (1–128 at login) and is never trimmed.
+- **Passwords** are hashed with argon2id (library defaults: 64 MiB, t=3, p=4). Login with an unknown email still runs one full verification against a dummy hash, and a wrong password and an unknown email return the same `401 INVALID_CREDENTIALS` body, so neither the body nor the timing reveals which accounts exist. (Signup's `409 EMAIL_TAKEN` necessarily does; it is rate-limited.)
+- **Access token:** an HS256 JWT signed with `JWT_SECRET`, with claims `sub` (user id), `iat`, `exp` (`ACCESS_TOKEN_TTL_SEC`, 15 minutes), `iss` (`JWT_ISSUER`) and `aud` (`JWT_AUDIENCE`). It is returned in the JSON body, and clients send it as `Authorization: Bearer`. Keep it in memory, never in `localStorage`. Only `HS256` is accepted; expired, tampered, unsigned, or foreign-issuer/audience tokens all get the same `401`.
+- **Refresh token:** 32 random bytes (base64url), valid for `REFRESH_TOKEN_TTL_SEC` (7 days), sent in the `rt` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, `Max-Age` = the refresh TTL, `Secure` when `NODE_ENV=production`). Only its SHA-256 is stored (`refresh_tokens.token_hash`), so a database leak does not expose usable tokens.
+- **Rotation and reuse detection:** every login or signup starts a token *family*. `POST /refresh` revokes the presented token, issues a new one in the same family and records it in `replaced_by`. Presenting a token that is already revoked (rotated or logged out) is treated as theft: every token in its family is revoked and the response is `401`, so both the attacker and the legitimate user must log in again. Other families (other devices) are unaffected. The revoke is conditional (`WHERE revoked_at IS NULL`), so two concurrent refreshes with the same token cannot both succeed; the loser counts as reuse. Clients must therefore not refresh in parallel (e.g. two tabs); serialise refreshes.
+- **Logout** revokes the presented refresh token and clears the cookie. The access token stays valid until it expires (at most 15 minutes); there is no access-token denylist.
+- **Housekeeping:** a user's expired refresh tokens are deleted on each successful login. Tokens of users who never log in again remain until a cleanup job exists.
+- **CSRF:** a global guard (`server/src/http/middleware/csrfGuard.ts`) runs before body parsing. Every state-changing request must send `Content-Type: application/json` (HTML forms cannot), and if an `Origin` header is present it must equal `APP_ORIGIN`. `/refresh` and `/logout`, the only endpoints that act on the cookie, additionally require `X-Requested-With: fetch` and return `403 CSRF_REJECTED` without it. New endpoints that accept other content types (file uploads, webhooks) need an explicit exemption.
+- **Rate limiting:** signup and login each allow `AUTH_RATE_LIMIT_MAX` (10) requests per IP per `AUTH_RATE_LIMIT_WINDOW_MINUTES` (15); refresh allows `REFRESH_RATE_LIMIT_MAX` (60). Beyond that they return `429 RATE_LIMITED` with a `Retry-After` header. Counters are in memory, so they are per process and reset on restart. Express `trust proxy` is not configured yet, so behind a load balancer or reverse proxy every client shares the proxy's IP and therefore one bucket. Configure it before deploying behind a proxy.
+- **Protected routes:** mount `requireAuth` (`server/src/http/middleware/requireAuth.ts`) and read the caller with `authenticatedUserId(req)` (`req.userId` is typed in `server/src/types/express.d.ts`). Requests without a valid Bearer token get `401 UNAUTHENTICATED`.
+- **Logging:** passwords, tokens and request bodies are never logged. Reuse detection logs only the family id.
+
+**Upgrading from the cookie-session auth:** the API no longer reads the `sid` cookie, so existing sessions end on deploy and users must log in again. The `sessions` table is left in place (expand/contract); drop it in a later migration.
 
 ### Tests
 
-For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup, using the same runner) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test, and wrap suites that query it in `describeWithDb(...)`. When `TEST_DATABASE_URL` is unset, those suites are skipped with a warning and the rest (config, health route, migration file loading, startup errors) still run; set `REQUIRE_TEST_DATABASE=true` (e.g. in CI) to fail instead of skipping. Build a config with `testConfig({ AUTH_RATE_LIMIT_MAX: '0' })` from `server/test/config.ts` (it fills in `DATABASE_URL`, `NODE_ENV=test` and a test-only `JWT_SECRET`) to switch the rate limiter off, and pass a fake `passwordHasher` to `createApp` when a test does not need real argon2 hashing.
+For the web app's tests see [Web tests](#web-tests). `npm run test:server` migrates `TEST_DATABASE_URL` once (Vitest global setup, using the same runner) and runs `server/**/*.test.ts` serially. Use `createTestDb()` and `truncateAll(db)` from `server/test/db.ts` to get a clean database per test, and wrap suites that query it in `describeWithDb(...)`. When `TEST_DATABASE_URL` is unset, those suites are skipped with a warning and the rest (config, health route, migration file loading, startup errors) still run; set `REQUIRE_TEST_DATABASE=true` (e.g. in CI) to fail instead of skipping. Build a config with `testConfig({ AUTH_RATE_LIMIT_MAX: '0', REFRESH_RATE_LIMIT_MAX: '0' })` from `server/test/config.ts` (it fills in `DATABASE_URL`, `NODE_ENV=test` and a test-only `JWT_SECRET`) to switch the rate limiters off. `server/test/fakes.ts` provides doubles to inject into `createApp`: `fakePasswordHasher` (no argon2 cost), `createFakeClock()` (move time forward to expire tokens) and `createFakeAuthRepository()` (an in-memory `AuthRepository`, so the auth API tests in `server/src/auth/routes.test.ts` run without a database). `server/src/auth/repository.test.ts` checks the real repository against Postgres.
 
 ### Error responses
 

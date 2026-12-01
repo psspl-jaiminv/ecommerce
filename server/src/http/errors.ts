@@ -1,9 +1,4 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express'
-import {
-  EmailTakenError,
-  InvalidCredentialsError,
-  UnauthenticatedError,
-} from '../auth/errors.js'
 import type { NodeEnv } from '../config.js'
 import type { Logger } from '../logger.js'
 
@@ -47,17 +42,6 @@ export class ValidationError extends HttpError {
     this.name = 'ValidationError'
     this.fields = fields
   }
-}
-
-/** Maps domain errors to their HTTP representation; `undefined` for anything else. */
-function fromDomainError(err: unknown): HttpError | undefined {
-  if (err instanceof EmailTakenError) {
-    return new HttpError(409, err.code, err.message)
-  }
-  if (err instanceof InvalidCredentialsError || err instanceof UnauthenticatedError) {
-    return new HttpError(401, err.code, err.message)
-  }
-  return undefined
 }
 
 /**
@@ -118,8 +102,8 @@ export function createErrorHandler({
       return
     }
 
-    const httpError = err instanceof HttpError ? err : fromDomainError(err)
-    if (httpError) {
+    if (err instanceof HttpError) {
+      const httpError = err
       if (httpError.status >= 500) logger.error(`${req.method} ${req.path} failed`, httpError)
       const fields = httpError instanceof ValidationError ? httpError.fields : undefined
       res.status(httpError.status).json(errorBody(httpError.code, httpError.message, fields))
