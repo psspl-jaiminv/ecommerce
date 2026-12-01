@@ -4,6 +4,37 @@
 
 The React app in `src/` is the sign-up, log-in and home UI for the [auth API](#api-endpoints). Run it together with the API with `npm run dev` (see [Setup](#setup)); Vite proxies `/api` to the API, so the `rt` refresh cookie stays same-origin.
 
+### Preview locally
+
+From a fresh clone to signing up in a browser (needs Node.js 22+ and Docker):
+
+```sh
+npm install
+cp .env.example .env
+openssl rand -base64 48     # paste the output into .env as JWT_SECRET=...
+npm run db:up               # postgres on 127.0.0.1:5432 with the `app` and `app_test` databases
+npm run db:migrate
+npm run dev                 # web app on http://localhost:5173, API on :3001
+```
+
+Then open <http://localhost:5173/signup>.
+
+- **Port 5432 taken?** Start the database on another host port, e.g. `POSTGRES_PORT=55433 npm run db:up` (or set `POSTGRES_PORT` in `.env`), and change the port in both `DATABASE_URL` and `TEST_DATABASE_URL` in `.env` to match, before `npm run db:migrate`.
+- **Port 5173 taken?** `npm run dev` stops with a "Port 5173 is already in use" error rather than picking another port. Set `WEB_PORT` (e.g. `WEB_PORT=5180`) and `APP_ORIGIN=http://localhost:5180` in `.env`; the two must name the same port, or signup and login fail with `403 CSRF_REJECTED`.
+- **Production build:** `npm run build && npm run preview` serves the built client from `dist/` on the same `WEB_PORT`, with the same `/api` proxy, so run the API alongside it (`npm run dev:server`, or `npm run start:server` after the build). `curl localhost:5173/api/health` returns `{"status":"ok"}` through either server.
+
+#### Smoke checklist
+
+Run this in a real browser after a change to the auth flow, with the API and database running. Use a fresh email each time.
+
+1. **Sign up:** at `/signup`, submit a new email and a password of 8+ characters. You land on `/` and see "Signed in as {email}".
+2. **Reload stays signed in:** reload `/`. A spinner shows briefly, then the same page, still signed in (silent refresh through the `rt` cookie).
+3. **Log out:** click **Log out**. You land on `/login`.
+4. **Protected route when signed out:** open `/` directly. You are redirected to `/login`.
+5. **Wrong password:** log in with the same email and a wrong password. "Invalid email or password" appears in the form and you stay on `/login`.
+6. **Log in:** log in with the right password. You land on `/` and see your email.
+7. **Guest route when signed in:** open `/login` (or `/signup`) directly. You are redirected to `/`.
+
 ### Pages
 
 | Route     | Who can see it | What it does |
@@ -61,7 +92,9 @@ Styling is plain CSS (`src/index.css`, `src/App.css`).
 
 `npm run dev`, `npm run dev:client`, `npm run dev:server` and `npm run build` first run `scripts/check-deps.mjs`, which stops with "Dependencies are not installed … Run `npm install`" if any package from `package.json` is missing from `node_modules`. Without that check, a `vite` from somewhere else on your `PATH` would start and fail with `Cannot find package 'vite' imported from …/vite.config.ts`. Run `npm install` (or `npm ci`) and try again. You also need to do this after pulling changes that add a dependency.
 
-If another app already uses port 5173, Vite silently starts on 5174 instead. The browser then sends `Origin: http://localhost:5174`, which does not match `APP_ORIGIN`, so signup, login and logout all fail with `403 CSRF_REJECTED`. Set `APP_ORIGIN` to the URL Vite printed, or free port 5173.
+If another app already uses port 5173 (or your `WEB_PORT`), `npm run dev`, `npm run dev:client` and `npm run preview` exit with `Error: Port 5173 is already in use`, and `npm run dev` stops the API too. Vite no longer falls back to 5174, because the browser would then send `Origin: http://localhost:5174`, which does not match `APP_ORIGIN`, and signup, login and logout would all fail with `403 CSRF_REJECTED`. Free the port, or set `WEB_PORT` and `APP_ORIGIN` in `.env` to the same free port (e.g. `WEB_PORT=5180`, `APP_ORIGIN=http://localhost:5180`). If you still see `403 CSRF_REJECTED`, check that `APP_ORIGIN` matches the address in the browser's address bar exactly (`localhost` and `127.0.0.1` are different origins).
+
+An invalid `WEB_PORT` (not a whole number from 1 to 65535) stops Vite at start-up with `WEB_PORT must be a whole number from 1 to 65535, got "…"`.
 
 ## Backend & database
 
@@ -87,6 +120,8 @@ curl localhost:5173/api/health   # {"status":"ok"}, through the Vite proxy
 
 If port 5432 is already in use, set `POSTGRES_PORT` (e.g. `POSTGRES_PORT=55432 npm run db:up`) and update the port in `DATABASE_URL` / `TEST_DATABASE_URL`.
 
+If port 5173 is already in use, set `WEB_PORT` and `APP_ORIGIN` to the same new port (see [Preview locally](#preview-locally)).
+
 To stop the database and delete its data, run `docker compose down -v`. The next `npm run db:up` recreates both databases, so run `npm run db:migrate` again afterwards.
 
 ### Configuration
@@ -109,6 +144,12 @@ The server validates its environment at start-up (`server/src/config.ts`) and ex
 | `REFRESH_TOKEN_TTL_SEC` | no   | `604800`                | Refresh token lifetime (7 days); also the `rt` cookie's `Max-Age`. Must be longer than the access token's |
 | `TEST_DATABASE_URL` | tests    |                         | Must differ from `DATABASE_URL`; it is truncated. Optional: without it, database-backed tests are skipped |
 | `REQUIRE_TEST_DATABASE` | no   |                         | `true` makes a missing `TEST_DATABASE_URL` fail the test run instead of skipping (use in CI) |
+| `WEB_PORT`          | no       | `5173`                  | Read by Vite, not the API: port of `npm run dev`, `dev:client` and `preview`. Vite exits if it is taken (`strictPort`). `APP_ORIGIN` must use the same port |
+| `POSTGRES_USER`     | no       | `app`                   | Read by `docker compose` (`npm run db:up`), not the API. Keep `DATABASE_URL` / `TEST_DATABASE_URL` in sync |
+| `POSTGRES_PASSWORD` | no       | `app`                   | Read by `docker compose`, as above                |
+| `POSTGRES_PORT`     | no       | `5432`                  | Read by `docker compose`: host port of the local database. `DATABASE_URL` and `TEST_DATABASE_URL` must use the same port |
+
+`.env.example` lists every variable above with its default (`WEB_PORT` and the `POSTGRES_*` overrides commented out); keep the two in sync.
 
 `SESSION_TTL_DAYS` was removed with the cookie-session auth; if it is still set it is ignored.
 
@@ -125,12 +166,14 @@ Migrations only need `DATABASE_URL`, so they run without `JWT_SECRET` (e.g. in a
 | `npm run build:client`           | Web app only                                                    |
 | `npm run build:server`           | Compiles the API to `dist-server/`                              |
 | `npm run start:server`           | Runs the compiled API from `dist-server/`                       |
+| `npm run preview`                | Serves the built web app from `dist/` on `WEB_PORT`, proxying `/api` to the API |
 | `npm run db:up`                  | `docker compose up -d`, waits until postgres is healthy         |
 | `npm run db:migrate`             | Applies pending migrations; a no-op when up to date. Optional argument: the migrations directory |
-| `npm test`                       | Runs all Vitest projects (`server`, `web` and `scripts`); database-backed tests are skipped without `TEST_DATABASE_URL` |
+| `npm test`                       | Runs all Vitest projects (`server`, `web`, `scripts` and `config`); database-backed tests are skipped without `TEST_DATABASE_URL` |
 | `npm run test:server`            | Server tests only; database-backed tests need `TEST_DATABASE_URL` |
 | `npm run test:web`               | Web tests only (jsdom); no database needed                      |
 | `npx vitest run --project scripts` | Tests for `scripts/` (dependency check); no database needed   |
+| `npx vitest run --project config` | Tests for `config/` (the `WEB_PORT` parser used by `vite.config.ts`); no database needed |
 
 `npm run dev` now starts both the web app and the API; the old `dev:all` script was removed, and plain Vite is `npm run dev:client`. `db:migrate:down` and `db:migrate:create` were removed with node-pg-migrate: there are no down migrations, and you create a migration by adding the next numbered `.sql` file by hand.
 
