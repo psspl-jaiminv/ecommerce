@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
+import { restartOnInstall } from './config/restartOnInstall'
 import { parseWebPort } from './config/webPort'
 
 // Forward API calls to the Express server (`npm run dev:server`), so the `rt`
@@ -19,7 +20,9 @@ export default defineConfig(({ mode }) => {
   const server = { port, strictPort: true, proxy: apiProxy }
 
   return {
-    plugins: [react()],
+    // restartOnInstall: a dev server that saw a package missing mid-install
+    // keeps failing to resolve it until restarted (ECO-5).
+    plugins: [react(), restartOnInstall()],
     server,
     preview: server,
   }

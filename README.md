@@ -75,6 +75,7 @@ Signed-in visitors to `/login` or `/signup` are sent on to `/` (or to the saved 
 | `src/components/` | `FormField` (labelled input with error and hint wiring), `AuthCard` (the centred card layout) and the loading spinner. |
 | `src/pages/` | `LoginPage`, `SignupPage`, `HomePage`. Login and signup do not navigate themselves: `GuestRoute` moves the user on once the session exists. |
 | `src/main.tsx`, `src/App.tsx` | `main.tsx` mounts `BrowserRouter` and `AuthProvider`; `App.tsx` is only the route table. |
+| `config/` | Helpers for `vite.config.ts`, tested in the `config` Vitest project: `webPort.ts` (parses `WEB_PORT`), `restartOnInstall.ts` (dev-only plugin that restarts Vite after an npm install, see Troubleshooting) and `envExample.test.ts` (keeps `.env.example` in sync with the Configuration table). |
 
 Routing uses `react-router` v7, which now contains everything `react-router-dom` used to (the latter is only a re-export), so no separate `react-router-dom` dependency is installed.
 
@@ -91,6 +92,15 @@ Styling is plain CSS (`src/index.css`, `src/App.css`).
 ### Troubleshooting
 
 `npm run dev`, `npm run dev:client`, `npm run dev:server` and `npm run build` first run `scripts/check-deps.mjs`, which stops with "Dependencies are not installed … Run `npm install`" if any package from `package.json` is missing from `node_modules`. Without that check, a `vite` from somewhere else on your `PATH` would start and fail with `Cannot find package 'vite' imported from …/vite.config.ts`. Run `npm install` (or `npm ci`) and try again. You also need to do this after pulling changes that add a dependency.
+
+If you run `npm install` or `npm ci` while the dev server is running, pages may briefly fail with `[vite] Internal server error: Failed to resolve import "react-router" from "src/main.tsx"` (or another package name), because `npm ci` deletes `node_modules` before reinstalling it. Vite caches that failure and would keep reporting it after the install. To prevent this, `config/restartOnInstall.ts` restarts the dev server when npm rewrites `node_modules/.package-lock.json`, which npm does as the last step of every install. The terminal shows "Dependencies changed (npm install finished); restarting the dev server." Then reload the page. If the error persists, the package is not in `package.json`: add it with `npm install <package>`.
+
+Notes on this automatic restart:
+
+- It applies only to the Vite dev server (`npm run dev` and `npm run dev:client`), not to `vite build` or `npm run preview`. The API (`npm run dev:server`) is not restarted by it.
+- The plugin checks the file about once a second, so the restart follows the end of the install within a second or so.
+- Every install that rewrites the file triggers a restart, including `npm install` with nothing to change and installs of unrelated packages. A restart resets HMR state, so the page may do a full reload.
+- If the restart itself fails, the terminal shows "Dev server restart failed: …". Stop the dev server and run `npm run dev` again.
 
 If another app already uses port 5173 (or your `WEB_PORT`), `npm run dev`, `npm run dev:client` and `npm run preview` exit with `Error: Port 5173 is already in use`, and `npm run dev` stops the API too. Vite no longer falls back to 5174, because the browser would then send `Origin: http://localhost:5174`, which does not match `APP_ORIGIN`, and signup, login and logout would all fail with `403 CSRF_REJECTED`. Free the port, or set `WEB_PORT` and `APP_ORIGIN` in `.env` to the same free port (e.g. `WEB_PORT=5180`, `APP_ORIGIN=http://localhost:5180`). If you still see `403 CSRF_REJECTED`, check that `APP_ORIGIN` matches the address in the browser's address bar exactly (`localhost` and `127.0.0.1` are different origins).
 
